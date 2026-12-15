@@ -1,3 +1,4 @@
+import ast
 import json
 import re
 from typing import List
@@ -95,28 +96,52 @@ def generate_tasks_from_story(user_story_id: int, db: Session = Depends(get_db))
 
 @router.post("/audit")
 def audit_code(payload: AuditRequest):
-    prompt = f"""
-    You are an expert code auditor.
-    Analyze this {payload.language} code for ALL bugs, missing semicolons, syntax issues, or logic errors:
+    lang = (payload.language or "plaintext").lower()
+    static_diagnostic = ""
 
-    ```javascript
+    # Real AST syntax check for Python files before AI deep inspection
+    if lang == "python":
+        try:
+            ast.parse(payload.code)
+            static_diagnostic = "Static AST Syntax Check: Passed (0 syntax errors)."
+        except SyntaxError as syn_err:
+            static_diagnostic = (
+                f"Static AST Syntax Error detected at Line {syn_err.lineno}, "
+                f"Column {syn_err.offset}: {syn_err.msg} -> `{syn_err.text.strip() if syn_err.text else ''}`"
+            )
+
+    prompt = f"""
+    You are an expert multi-language compiler engineer and security code auditor supporting React.js (JSX), JavaScript/TypeScript, Python, PHP, Java, Go, HTML, and CSS.
+    {static_diagnostic}
+
+    Analyze this {payload.language} code thoroughly for:
+    1. Syntax & Compilation Errors (missing brackets, semicolons, wrong imports, invalid JSX tags, type mismatches)
+    2. Runtime & Logic Bugs (off-by-one loops, null/undefined dereferences, division by zero, unhandled promises/exceptions, infinite loops)
+    3. Security & Best-Practice Issues (SQL injection, XSS, hardcoded secrets, missing input validation)
+
+    ```{payload.language}
     {payload.code}
     ```
 
-    Provide the fully fixed code and a clear explanation.
-    Return STRICT JSON ONLY format:
+    Provide the complete, clean, bug-free corrected code and a concise, line-by-line bullet summary of every bug found and fixed.
+    Return STRICT JSON ONLY matching this exact schema:
     {{
-        "fixed_code": "full corrected code here",
-        "explanation": "detailed summary of all fixes applied"
+        "fixed_code": "full corrected code here (never partial snippets)",
+        "explanation": "1. [Line X] Bug description -> Fix applied\\n2. ..."
     }}
     """
     try:
-        system_instruction = "You are a senior AI code reviewer. Always output valid JSON with 'fixed_code' and 'explanation' keys."
+        system_instruction = (
+            "You are a senior multi-language code auditor. Always return valid raw JSON with "
+            "'fixed_code' and 'explanation' keys only."
+        )
         res = ai_service.generate_json(prompt, system_instruction)
-        
+
         if isinstance(res, dict) and "fixed_code" in res:
+            if static_diagnostic and "Syntax Error" in static_diagnostic:
+                res["explanation"] = f"{static_diagnostic}\n\n{res.get('explanation', '')}"
             return res
-            
+
         if isinstance(res, str):
             match = re.search(r'\{.*\}', res, re.DOTALL)
             if match:
@@ -125,10 +150,10 @@ def audit_code(payload: AuditRequest):
         print(f"Real AI Audit Error: {e}")
         return {
             "fixed_code": payload.code,
-            "explanation": f"AI Audit failed to process: {str(e)}"
+            "explanation": f"{static_diagnostic}\nAI Audit failed to process: {str(e)}".strip()
         }
 
     return {
         "fixed_code": payload.code,
-        "explanation": "No response generated from AI."
+        "explanation": static_diagnostic or "No response generated from AI."
     }

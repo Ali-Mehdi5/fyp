@@ -11,7 +11,7 @@ load_dotenv(override=True)
 class AIService:
     def __init__(self):
         self.groq_api_key = os.getenv("GROQ_API_KEY")
-        self.groq_client = Groq(api_key=self.groq_api_key, timeout=60.0) if self.groq_api_key else None
+        self.groq_client = Groq(api_key=self.groq_api_key, timeout=90.0) if self.groq_api_key else None
         self.groq_model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
         self.gemini_api_key = os.getenv("GEMINI_API_KEY")
@@ -37,38 +37,67 @@ class AIService:
             return {"summary": "Generated workspace files successfully.", "files": data}
         return data
 
-    def generate_json(self, prompt: str, system_instruction: str = "") -> dict:
-        if self.groq_client:
-            try:
-                messages = []
-                if system_instruction:
-                    messages.append({"role": "system", "content": system_instruction})
-                messages.append({"role": "user", "content": prompt})
+    def generate_json(
+        self,
+        prompt: str,
+        system_instruction: str = "",
+        history: list[dict] | None = None,
+    ) -> dict:
+        last_error = None
+        prior_turns = []
+        if history:
+            for msg in history[:-1]:
+                role = msg.get("role")
+                content = (msg.get("content") or "").strip()
+                if role in ("user", "assistant") and content:
+                    prior_turns.append({"role": role, "content": content})
 
-                response = self.groq_client.chat.completions.create(
-                    model=self.groq_model,
-                    messages=messages,
-                    temperature=0.2,
-                    max_tokens=16384,
-                    reasoning_effort="low"
-                )
-                return self._clean_and_parse(response.choices[0].message.content)
-            except Exception as e:
-                print(f"Groq Primary failed ({e}), switching to Gemini fallback...")
+        if self.groq_client:
+            for model_name in dict.fromkeys([self.groq_model, "llama-3.3-70b-versatile"]):
+                try:
+                    messages = []
+                    if system_instruction:
+                        messages.append({"role": "system", "content": system_instruction})
+                    messages.extend(prior_turns)
+                    messages.append({"role": "user", "content": prompt})
+
+                    kwargs = {
+                        "model": model_name,
+                        "messages": messages,
+                        "temperature": 0.2,
+                        "max_tokens": 32768,
+                    }
+                    if "gpt-oss" in model_name:
+                        kwargs["reasoning_effort"] = "low"
+
+                    response = self.groq_client.chat.completions.create(**kwargs)
+                    return self._clean_and_parse(response.choices[0].message.content)
+                except Exception as e:
+                    last_error = e
+                    print(f"Groq ({model_name}) failed: {e}")
 
         if self.gemini_client:
-            combined_prompt = f"{system_instruction}\n\n{prompt}" if system_instruction else prompt
-            response = self.gemini_client.models.generate_content(
-                model=self.gemini_model,
-                contents=combined_prompt,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    max_output_tokens=16384
+            try:
+                transcript = "\n".join(
+                    f"{t['role'].upper()}: {t['content']}" for t in prior_turns
                 )
-            )
-            if response and response.text:
-                return self._clean_and_parse(response.text)
+                parts = [p for p in [system_instruction, transcript, f"USER: {prompt}"] if p]
+                combined_prompt = "\n\n".join(parts)
 
-        raise RuntimeError("Both Groq and Gemini AI providers failed to respond.")
+                response = self.gemini_client.models.generate_content(
+                    model=self.gemini_model,
+                    contents=combined_prompt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        max_output_tokens=32768
+                    )
+                )
+                if response and response.text:
+                    return self._clean_and_parse(response.text)
+            except Exception as e:
+                last_error = e
+                print(f"Gemini ({self.gemini_model}) failed: {e}")
+
+        raise RuntimeError(f"AI Generation failed: {last_error}")
 
 ai_service = AIService()

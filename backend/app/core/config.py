@@ -30,6 +30,14 @@ class Settings(BaseSettings):
     GROQ_API_KEY: str = ""
     GROQ_MODEL: str = "openai/gpt-oss-120b"
 
+    SMTP_EMAIL: str = ""
+    SMTP_APP_PASSWORD: str = ""
+
+
+    GITHUB_CLIENT_ID: str = ""
+    GITHUB_CLIENT_SECRET: str = ""
+
+    
     class Config:
         env_file = ".env"
         case_sensitive = True

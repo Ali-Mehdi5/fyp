@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Bot, CheckCircle2, RefreshCw, Sparkles, Wand2 } from 'lucide-react';
+import { Bot, CheckCircle2, RefreshCw, RotateCcw, Sparkles, Wand2 } from 'lucide-react';
 import AIBuilderPanel from './AIBuilderPanel';
 
 export default function AIAuditorPanel({
@@ -9,18 +9,29 @@ export default function AIAuditorPanel({
   onAudit,
   isGenerating,
   onGenerateWorkspace,
-  buildLog,
-  generatedFilesList,
+  chatMessages,
+  onClearChat,
+  workspaceFileNames,
 }) {
   const [panelTab, setPanelTab] = useState('builder');
 
   return (
-    <div className="w-80 bg-[#252526] border-l border-[#333333] flex flex-col">
+    <div className="w-80 bg-[#252526] border-l border-[#333333] flex flex-col h-full">
       <div className="p-3 border-b border-[#333333] flex items-center justify-between">
         <div className="flex items-center space-x-2 text-sm font-semibold text-white">
           <Bot className="w-4 h-4 text-purple-400" />
           <span>DevPilot AI Assistant</span>
         </div>
+        {panelTab === 'builder' && onClearChat && (
+          <button
+            onClick={onClearChat}
+            title="Clear Chat History"
+            className="text-[11px] text-gray-400 hover:text-white flex items-center space-x-1 px-1.5 py-0.5 rounded hover:bg-[#333333] transition"
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span>Clear</span>
+          </button>
+        )}
       </div>
 
       {/* Modular Tab Switcher */}
@@ -49,39 +60,41 @@ export default function AIAuditorPanel({
         </button>
       </div>
 
-      <div className="p-3 flex-1 overflow-y-auto space-y-3">
+      <div className="flex-1 flex flex-col overflow-hidden">
         {panelTab === 'builder' ? (
           <AIBuilderPanel
             isGenerating={isGenerating}
             onGenerate={onGenerateWorkspace}
-            buildLog={buildLog}
-            generatedFilesList={generatedFilesList}
+            chatMessages={chatMessages}
+            workspaceFileNames={workspaceFileNames}
           />
         ) : (
-          <div className="bg-[#1e1e1e] p-3 rounded border border-[#333333] text-xs space-y-3">
-            <div className="flex items-center text-purple-400 font-medium space-x-1">
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>Code Analysis Engine</span>
-            </div>
-            <p className="text-gray-400 leading-relaxed">{auditLog}</p>
+          <div className="p-3 flex-1 overflow-y-auto">
+            <div className="bg-[#1e1e1e] p-3 rounded border border-[#333333] text-xs space-y-3">
+              <div className="flex items-center text-purple-400 font-medium space-x-1">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Code Analysis Engine</span>
+              </div>
+              <p className="text-gray-400 leading-relaxed">{auditLog}</p>
 
-            <button
-              onClick={onAudit}
-              disabled={isAuditing}
-              className="w-full bg-purple-600 hover:bg-purple-700 disabled:bg-purple-800 text-white py-1.5 rounded font-medium flex items-center justify-center space-x-1.5 transition"
-            >
-              {isAuditing ? (
-                <>
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                  <span>Analyzing...</span>
-                </>
-              ) : (
-                <>
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>Audit {activeFile}</span>
-                </>
-              )}
-            </button>
+              <button
+                onClick={onAudit}
+                disabled={isAuditing}
+                className="w-full bg-purple-600 hover:bg-purple-700 disabled:bg-purple-800 text-white py-1.5 rounded font-medium flex items-center justify-center space-x-1.5 transition"
+              >
+                {isAuditing ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    <span>Analyzing...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Audit {activeFile}</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         )}
       </div>

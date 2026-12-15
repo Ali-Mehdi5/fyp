@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { 
   Folder, FolderOpen, FolderPlus, FileCode, FileText, 
-  FilePlus, Trash2, ChevronRight, ChevronDown 
+  FilePlus, Trash2, ChevronRight, ChevronDown, History, LogOut 
 } from 'lucide-react';
 
 export default function FileExplorer({ 
@@ -13,12 +13,27 @@ export default function FileExplorer({
   onCreateFile, 
   onCreateFolder, 
   onDeleteFile, 
-  onDeleteFolder 
+  onDeleteFolder,
+  user,
+  onOpenHistory,
+  onLogout
 }) {
   const [creatingType, setCreatingType] = useState(null);
   const [targetFolder, setTargetFolder] = useState('');
   const [inputName, setInputName] = useState('');
   const [expandedFolders, setExpandedFolders] = useState({});
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const profileRef = useRef(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (profileRef.current && !profileRef.current.contains(e.target)) {
+        setProfileMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   const getFileIcon = (fileName) => {
     const baseName = fileName.split('/').pop();
@@ -197,6 +212,13 @@ export default function FileExplorer({
     );
   };
 
+  const initials = (user?.full_name || user?.username || 'U')
+    .split(' ')
+    .map((w) => w[0])
+    .join('')
+    .toUpperCase()
+    .slice(0, 2);
+
   return (
     <div className="w-56 bg-[#252526] border-r border-[#333333] flex flex-col select-none">
       <div className="px-3 py-2 text-xs font-semibold uppercase tracking-wider text-gray-400 flex items-center justify-between border-b border-[#2d2d2d]">
@@ -244,6 +266,56 @@ export default function FileExplorer({
         ) : (
           renderFolderBranch('', 0)
         )}
+      </div>
+
+      {/* Bottom-Left User Profile Avatar & Popup Menu (History above, Logout below) */}
+      <div ref={profileRef} className="relative border-t border-[#333333] p-2 bg-[#202022]">
+        {profileMenuOpen && (
+          <div className="absolute bottom-14 left-2 right-2 bg-[#2b2d31] border border-[#3f424a] rounded-xl shadow-2xl py-1.5 z-40">
+            <button
+              type="button"
+              onClick={() => {
+                setProfileMenuOpen(false);
+                onOpenHistory();
+              }}
+              className="w-full flex items-center space-x-2.5 px-3 py-2 text-xs text-gray-200 hover:bg-blue-600 hover:text-white transition"
+            >
+              <History className="w-3.5 h-3.5" />
+              <span>History</span>
+            </button>
+
+            <div className="my-1 border-t border-[#3c3f46]" />
+
+            <button
+              type="button"
+              onClick={() => {
+                setProfileMenuOpen(false);
+                onLogout();
+              }}
+              className="w-full flex items-center space-x-2.5 px-3 py-2 text-xs text-red-300 hover:bg-red-600 hover:text-white transition"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Log out</span>
+            </button>
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setProfileMenuOpen((prev) => !prev)}
+          className="w-full flex items-center space-x-2.5 p-1.5 rounded-lg hover:bg-[#2d2e32] transition text-left"
+        >
+          <div
+            style={{ backgroundColor: user?.avatar_color || '#2563eb' }}
+            className="w-8 h-8 rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0 shadow"
+          >
+            {initials}
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold text-white truncate">{user?.full_name || 'Developer'}</p>
+            <p className="text-[10px] text-gray-400 truncate">@{user?.username || 'user'}</p>
+          </div>
+        </button>
       </div>
     </div>
   );

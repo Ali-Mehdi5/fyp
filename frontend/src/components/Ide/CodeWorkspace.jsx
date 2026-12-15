@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import Editor, { DiffEditor } from '@monaco-editor/react';
 import { FileCode, FileText, Eye, GitCompare, FolderOpen, Monitor, Tablet, Smartphone } from 'lucide-react';
 
@@ -21,6 +21,24 @@ export default function CodeWorkspace({
     tablet: { width: '768px', label: '768px' },
     mobile: { width: '375px', label: '375px' },
   };
+
+  const safePreviewHTML = useMemo(() => {
+    if (!combinedHTML) return '';
+    const navFixScript = `<script>
+      document.addEventListener('click', function(e) {
+        const link = e.target.closest('a[href^="#"]');
+        if (link) {
+          e.preventDefault();
+          const id = link.getAttribute('href').slice(1);
+          const target = id ? document.getElementById(id) : document.body;
+          if (target) target.scrollIntoView({ behavior: 'smooth' });
+        }
+      });
+    </script>`;
+    return combinedHTML.includes('</body>')
+      ? combinedHTML.replace('</body>', `${navFixScript}</body>`)
+      : `${combinedHTML}${navFixScript}`;
+  }, [combinedHTML]);
 
   const getFileIcon = (fileName) => {
     if (!fileName) return <FileText className="w-3.5 h-3.5 text-gray-400" />;
@@ -110,7 +128,7 @@ export default function CodeWorkspace({
           <div className="w-full h-full bg-[#141414] flex justify-center overflow-auto">
             <iframe
               title="DevPilot Live Preview"
-              srcDoc={combinedHTML}
+              srcDoc={safePreviewHTML}
               sandbox="allow-scripts"
               style={{ width: viewportConfig[viewport].width, maxWidth: '100%' }}
               className="h-full bg-white border-none transition-all duration-200 shadow-2xl"

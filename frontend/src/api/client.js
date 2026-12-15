@@ -26,12 +26,12 @@ export const auditCodeWithAI = async (code, language = 'javascript') => {
   }
 };
 
-export async function executePythonCode(code) {
+export async function executePythonCode(code, filesMap = {}) {
   try {
     const response = await fetch('http://127.0.0.1:8000/api/v1/execute', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code, language: 'python' }),
+      body: JSON.stringify({ code, language: 'python', files: filesMap }),
     });
     return await response.json();
   } catch (err) {
@@ -39,12 +39,19 @@ export async function executePythonCode(code) {
   }
 }
 
-// AI Prompt-to-Code Workspace Generator
-export const generateWorkspaceWithAI = async (prompt, existingFiles = []) => {
+// AI Prompt-to-Code Workspace Generator with Multi-Turn Memory
+export const generateWorkspaceWithAI = async (
+  prompt,
+  existingFiles = [],
+  workspaceFiles = [],
+  history = []
+) => {
   try {
     const response = await apiClient.post('/generate-workspace', {
       prompt,
       existing_files: existingFiles,
+      workspace_files: workspaceFiles,
+      history,
     });
     return response.data;
   } catch (error) {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import JSZip from 'jszip';
 import { saveAs } from 'file-saver';
 import TopBar from './Ide/TopBar';
@@ -6,7 +6,12 @@ import FileExplorer from './Ide/FileExplorer';
 import CodeWorkspace from './Ide/CodeWorkspace';
 import TerminalConsole from './Ide/TerminalConsole';
 import AIAuditorPanel from './Ide/AIAuditorPanel';
-import { auditCodeWithAI, executePythonCode, generateWorkspaceWithAI } from '../api/client';
+import SaveProjectModal from './SaveProjectModal';
+import ProjectHistoryModal from './ProjectHistoryModal';
+import { auditCodeWithAI, generateWorkspaceWithAI } from '../api/client';
+import PushGitHubModal from './PushGitHubModal';
+
+const API_BASE = 'http://127.0.0.1:8000/api/v1';
 
 const INITIAL_FILES = {
   'index.html': {
@@ -74,14 +79,19 @@ if (btn) {
 const detectLanguage = (fileName) => {
   if (fileName.endsWith('.html')) return 'html';
   if (fileName.endsWith('.css')) return 'css';
-  if (fileName.endsWith('.js') || fileName.endsWith('.jsx')) return 'javascript';
+  if (fileName.endsWith('.jsx')) return 'jsx';
+  if (fileName.endsWith('.js')) return 'javascript';
   if (fileName.endsWith('.ts') || fileName.endsWith('.tsx')) return 'typescript';
   if (fileName.endsWith('.py')) return 'python';
+  if (fileName.endsWith('.php')) return 'php';
+  if (fileName.endsWith('.java')) return 'java';
+  if (fileName.endsWith('.go')) return 'go';
+  if (fileName.endsWith('.sql')) return 'sql';
   if (fileName.endsWith('.json')) return 'json';
   return 'plaintext';
 };
 
-export default function IDE() {
+export default function IDE({ user, token, onLogout }) {
   const [files, setFiles] = useState(INITIAL_FILES);
   const [folders, setFolders] = useState([]);
   const [activeFile, setActiveFile] = useState('main.js');
@@ -90,60 +100,241 @@ export default function IDE() {
   const [activeTab, setActiveTab] = useState('editor');
   const [isAuditing, setIsAuditing] = useState(false);
   const [auditLog, setAuditLog] = useState('Click "Audit Code" to run AI inspection.');
-  const [terminalOutput, setTerminalOutput] = useState('Terminal Console Ready.\n');
+  const [terminalOutput, setTerminalOutput] = useState('Interactive Terminal Ready.\n');
+  const [isTerminalRunning, setIsTerminalRunning] = useState(false);
+  const wsRef = useRef(null);
+
+  // Saved Projects & History State
+  const [currentProject, setCurrentProject] = useState(null); // { id, name }
+  const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
+  const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
+  const [isGitHubModalOpen, setIsGitHubModalOpen] = useState(false);
+  const [savedProjects, setSavedProjects] = useState([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
 
   const currentFileObj = activeFile ? files[activeFile] : null;
 
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [chatMessages, setChatMessages] = useState([
+    {
+      role: 'assistant',
+      content: 'Hi! Describe the React.js frontend or backend project (Python, Node.js, PHP, Java, Go) you want to build, then send follow-ups to refine or audit code.',
+      files: []
+    }
+  ]);
 
-const [isGenerating, setIsGenerating] = useState(false);
-const [buildLog, setBuildLog] = useState('Enter a prompt above to generate full project files.');
-const [generatedFilesList, setGeneratedFilesList] = useState([]);
+  useEffect(() => {
+    return () => {
+      if (wsRef.current) wsRef.current.close();
+    };
+  }, []);
 
-const handleGenerateWorkspace = async (prompt) => {
-  setIsGenerating(true);
-  setBuildLog('AI Architect is generating files...');
-  setGeneratedFilesList([]);
+  const authHeaders = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${token}`,
+  };
 
-  try {
-    const data = await generateWorkspaceWithAI(prompt, Object.keys(files));
-    const newFiles = {};
-    const newFolders = new Set(folders);
-    const createdPaths = [];
-
-    data.files.forEach((f) => {
-      newFiles[f.path] = {
-        language: f.language || detectLanguage(f.path),
-        content: f.content,
-      };
-      createdPaths.push(f.path);
-      if (f.path.includes('/')) {
-        const parts = f.path.split('/').slice(0, -1);
-        let cur = '';
-        parts.forEach((p) => {
-          cur = cur ? `${cur}/${p}` : p;
-          newFolders.add(cur);
-        });
+  const fetchSavedProjects = async () => {
+    setLoadingHistory(true);
+    try {
+      const res = await fetch(`${API_BASE}/user-projects`, { headers: authHeaders });
+      if (res.status === 401) {
+        onLogout();
+        return;
       }
+      const data = await res.json();
+      setSavedProjects(data.projects || []);
+    } catch (err) {
+      setTerminalOutput((prev) => prev + `\n[History Error] ${err.message}\n`);
+    } finally {
+      setLoadingHistory(false);
+    }
+  };
+
+  const handleOpenHistoryModal = () => {
+    setIsHistoryModalOpen(true);
+    fetchSavedProjects();
+  };
+
+  const handleSaveProject = async (projectName, saveAsNew) => {
+    const isUpdate = Boolean(currentProject && !saveAsNew);
+    const url = isUpdate
+      ? `${API_BASE}/user-projects/${currentProject.id}`
+      : `${API_BASE}/user-projects`;
+
+    const res = await fetch(url, {
+      method: isUpdate ? 'PUT' : 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        name: projectName,
+        files,
+        folders,
+        chat_messages: chatMessages,
+      }),
     });
 
-    setFiles(newFiles);
-    setFolders(Array.from(newFolders));
-    setGeneratedFilesList(createdPaths);
-    setBuildLog(data.summary || 'Project generated successfully!');
-    setShowDiff(false);
-
-    if (createdPaths.length > 0) {
-      setActiveFile(createdPaths[0]);
-      setActiveTab(newFiles['index.html'] ? 'preview' : 'editor');
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.detail || 'Could not save project.');
     }
-    setTerminalOutput((prev) => prev + `\n> [AI Builder] Created ${createdPaths.length} file(s): ${createdPaths.join(', ')}\n`);
-  } catch (err) {
-    setBuildLog(`Error: ${err.message}`);
-  } finally {
-    setIsGenerating(false);
-  }
-};
 
+    setCurrentProject({ id: data.id, name: data.name });
+    setTerminalOutput((prev) => prev + `\n> [Project Saved] "${data.name}" (${isUpdate ? 'Updated' : 'New'})\n`);
+  };
+
+  const handleLoadProjectFromHistory = async (projectId) => {
+    try {
+      const res = await fetch(`${API_BASE}/user-projects/${projectId}`, { headers: authHeaders });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.detail || 'Failed to open project.');
+      }
+
+      const loadedFiles = data.files || {};
+      const loadedFolders = data.folders || [];
+      const loadedChat = data.chat_messages?.length
+        ? data.chat_messages
+        : [{ role: 'assistant', content: `Loaded project "${data.name}".`, files: [] }];
+
+      setFiles(loadedFiles);
+      setFolders(loadedFolders);
+      setChatMessages(loadedChat);
+      setCurrentProject({ id: data.id, name: data.name });
+      setShowDiff(false);
+
+      const fileKeys = Object.keys(loadedFiles);
+      if (fileKeys.length > 0) {
+        const hasReact = fileKeys.some((p) => p.endsWith('.jsx'));
+        const firstFile =
+          fileKeys.find((p) => p === 'App.jsx' || p === 'main.py' || p === 'index.html') || fileKeys[0];
+        setActiveFile(firstFile);
+        setActiveTab(loadedFiles['index.html'] || hasReact ? 'preview' : 'editor');
+      } else {
+        setActiveFile(null);
+      }
+
+      setIsHistoryModalOpen(false);
+      setTerminalOutput((prev) => prev + `\n> [Project Loaded] "${data.name}"\n`);
+    } catch (err) {
+      setTerminalOutput((prev) => prev + `\n[Load Error] ${err.message}\n`);
+    }
+  };
+
+  const handleDeleteProjectFromHistory = async (projectId, projectName) => {
+    try {
+      const res = await fetch(`${API_BASE}/user-projects/${projectId}`, {
+        method: 'DELETE',
+        headers: authHeaders,
+      });
+      if (res.ok) {
+        setSavedProjects((prev) => prev.filter((p) => p.id !== projectId));
+        if (currentProject?.id === projectId) {
+          setCurrentProject(null);
+        }
+        setTerminalOutput((prev) => prev + `\n> [Project Deleted] "${projectName}"\n`);
+      }
+    } catch (err) {
+      setTerminalOutput((prev) => prev + `\n[Delete Error] ${err.message}\n`);
+    }
+  };
+
+  const handleClearChat = () => {
+    setCurrentProject(null);
+    setChatMessages([
+      {
+        role: 'assistant',
+        content: 'Chat history cleared. Send a new prompt to start fresh or refine existing files.',
+        files: []
+      }
+    ]);
+  };
+
+  const handleGenerateWorkspace = async (prompt) => {
+    const trimmed = prompt.trim();
+    if (!trimmed) return;
+
+    const isFreshStart = !chatMessages.some((m) => m.role === 'user');
+    const userMsg = { role: 'user', content: trimmed };
+    const updatedHistory = [...chatMessages, userMsg];
+    setChatMessages(updatedHistory);
+    setIsGenerating(true);
+
+    try {
+      const workspaceSnapshots = isFreshStart
+        ? []
+        : Object.entries(files).map(([path, fileObj]) => ({
+            path,
+            language: fileObj.language || detectLanguage(path),
+            content: fileObj.content || ''
+          }));
+
+      const historyForApi = updatedHistory.map(({ role, content }) => ({ role, content }));
+
+      const data = await generateWorkspaceWithAI(
+        trimmed,
+        isFreshStart ? [] : Object.keys(files),
+        workspaceSnapshots,
+        historyForApi
+      );
+
+      const newFiles = {};
+      const newFolders = new Set(isFreshStart ? [] : folders);
+      const createdPaths = [];
+
+      data.files.forEach((f) => {
+        newFiles[f.path] = {
+          language: f.language || detectLanguage(f.path),
+          content: f.content,
+        };
+        createdPaths.push(f.path);
+        if (f.path.includes('/')) {
+          const parts = f.path.split('/').slice(0, -1);
+          let cur = '';
+          parts.forEach((p) => {
+            cur = cur ? `${cur}/${p}` : p;
+            newFolders.add(cur);
+          });
+        }
+      });
+
+      const mergedFiles = isFreshStart ? newFiles : { ...files, ...newFiles };
+
+      setFiles(mergedFiles);
+      setFolders(Array.from(newFolders));
+      setShowDiff(false);
+
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          role: 'assistant',
+          content: data.summary || 'Project updated successfully!',
+          files: createdPaths
+        }
+      ]);
+
+      if (createdPaths.length > 0) {
+        const hasReactApp = Object.keys(mergedFiles).some((p) => p.endsWith('.jsx'));
+        const preferredFile =
+          createdPaths.find((p) => p === 'App.jsx' || p === 'src/App.jsx' || p === 'main.py' || p === 'index.html') ||
+          (!isFreshStart && mergedFiles[activeFile] ? activeFile : createdPaths[0]);
+        setActiveFile(preferredFile);
+        setActiveTab(mergedFiles['index.html'] || hasReactApp ? 'preview' : 'editor');
+      }
+      setTerminalOutput((prev) => prev + `\n> [AI Builder] Updated ${createdPaths.length} file(s): ${createdPaths.join(', ')}\n`);
+    } catch (err) {
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          role: 'assistant',
+          content: `Error: ${err.message}`,
+          isError: true,
+          files: []
+        }
+      ]);
+    } finally {
+      setIsGenerating(false);
+    }
+  };
 
   const handleCodeChange = (newValue) => {
     if (!activeFile) return;
@@ -156,7 +347,6 @@ const handleGenerateWorkspace = async (prompt) => {
     }));
   };
 
-  // Create New Folder (including nested parent paths if typed with /)
   const handleCreateFolder = (folderPath) => {
     const parts = folderPath.split('/').filter(Boolean);
     const pathsToAdd = [];
@@ -168,7 +358,6 @@ const handleGenerateWorkspace = async (prompt) => {
     setFolders(prev => Array.from(new Set([...prev, ...pathsToAdd])));
   };
 
-  // Delete Folder and all its nested sub-folders & files
   const handleDeleteFolder = (folderPath) => {
     setFolders(prev => prev.filter(f => f !== folderPath && !f.startsWith(`${folderPath}/`)));
     const updatedFiles = { ...files };
@@ -184,7 +373,6 @@ const handleGenerateWorkspace = async (prompt) => {
     }
   };
 
-  // Create New File in Explorer (Root or inside Folder)
   const handleCreateFile = (filePath) => {
     if (filePath.includes('/')) {
       const folderPart = filePath.split('/').slice(0, -1).join('/');
@@ -208,7 +396,6 @@ const handleGenerateWorkspace = async (prompt) => {
     setShowDiff(false);
   };
 
-  // Delete File from Explorer
   const handleDeleteFile = (filePath) => {
     const updated = { ...files };
     delete updated[filePath];
@@ -219,13 +406,77 @@ const handleGenerateWorkspace = async (prompt) => {
     }
   };
 
-  // Combine HTML, CSS & JS for Live Preview
   const buildCombinedHTML = () => {
-    const htmlPart = files['index.html']?.content || '';
     const cssPart = Object.entries(files)
       .filter(([name]) => name.endsWith('.css'))
       .map(([, file]) => file.content)
       .join('\n');
+
+    const jsxEntries = Object.entries(files).filter(([name]) => name.endsWith('.jsx'));
+
+    if (jsxEntries.length > 0) {
+      const sortedJsx = [...jsxEntries].sort(([a], [b]) => {
+        const aIsApp = a.endsWith('App.jsx');
+        const bIsApp = b.endsWith('App.jsx');
+        if (aIsApp && !bIsApp) return 1;
+        if (!aIsApp && bIsApp) return -1;
+        return a.localeCompare(b);
+      });
+
+      const cleanedJsxCode = sortedJsx
+        .map(([path, file], idx) => {
+          const isAppFile = path.endsWith('App.jsx');
+          const defaultVar = isAppFile ? '__AppDefaultExport__' : `__ModuleDefault_${idx}__`;
+          const stripped = (file.content || '')
+            .replace(/^\s*import\s+.*?from\s+['"].*?['"];?\s*$/gm, '')
+            .replace(/^\s*import\s+['"].*?['"];?\s*$/gm, '')
+            .replace(/export\s+default\s+function\s+/g, 'function ')
+            .replace(/export\s+default\s+/g, `const ${defaultVar} = `)
+            .replace(/export\s+(const|function|class)\s+/g, '$1 ');
+          return `// --- ${path} ---\n${stripped}`;
+        })
+        .join('\n\n');
+
+      return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"><\/script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"><\/script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"><\/script>
+  <style>${cssPart}</style>
+</head>
+<body>
+  <div id="root"></div>
+  <script>
+    window.onerror = function(msg, url, line) {
+      const root = document.getElementById('root');
+      if (root) {
+        root.innerHTML = '<div style="background:#450a0a;color:#fecaca;padding:12px;border-radius:8px;margin:12px;font-family:monospace;font-size:13px;"><strong>Preview Runtime Error:</strong> ' + msg + ' (Line ' + line + ')</div>';
+      }
+    };
+  <\/script>
+  <script type="text/babel">
+    const { useState, useEffect, useRef, useMemo, useCallback } = React;
+    ${cleanedJsxCode}
+
+    const RootComponent = typeof App !== 'undefined'
+      ? App
+      : (typeof __AppDefaultExport__ !== 'undefined' ? __AppDefaultExport__ : null);
+
+    if (RootComponent) {
+      const root = ReactDOM.createRoot(document.getElementById('root'));
+      root.render(<RootComponent />);
+    } else {
+      document.getElementById('root').innerHTML = '<p style="color:#f87171;padding:1rem;font-family:sans-serif;">No App component found in .jsx files.</p>';
+    }
+  <\/script>
+</body>
+</html>`;
+    }
+
+    const htmlPart = files['index.html']?.content || '';
     const jsPart = Object.entries(files)
       .filter(([name]) => name.endsWith('.js'))
       .map(([, file]) => file.content)
@@ -235,6 +486,7 @@ const handleGenerateWorkspace = async (prompt) => {
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <style>${cssPart}</style>
 </head>
 <body>
@@ -244,7 +496,6 @@ const handleGenerateWorkspace = async (prompt) => {
 </html>`;
   };
 
-  // Download All Files & Folders as ZIP
   const handleDownloadZIP = async () => {
     const zip = new JSZip();
     Object.entries(files).forEach(([path, file]) => {
@@ -253,24 +504,89 @@ const handleGenerateWorkspace = async (prompt) => {
     zip.file("README.md", "# DevPilot AI Generated Project\n\nDownloaded via DevPilot Web IDE.");
 
     const content = await zip.generateAsync({ type: "blob" });
-    saveAs(content, "devpilot_project.zip");
+    saveAs(content, `${currentProject?.name || 'devpilot_project'}.zip`);
   };
 
-  // Run JS (Browser) or Python (FastAPI Backend)
+  const runPythonInteractive = (targetFileName) => {
+    const fileToRun = targetFileName || (activeFile && activeFile.endsWith('.py') ? activeFile : null);
+    if (!fileToRun || !files[fileToRun]) {
+      setTerminalOutput((prev) => prev + `\n> Python file not found: ${fileToRun || 'none'}\n`);
+      return;
+    }
+
+    if (wsRef.current) {
+      wsRef.current.close();
+    }
+
+    const pyFilesMap = Object.fromEntries(
+      Object.entries(files)
+        .filter(([name]) => name.endsWith('.py'))
+        .map(([name, fileObj]) => [name, fileObj.content])
+    );
+
+    setTerminalOutput((prev) => prev + `\n> python ${fileToRun}\n`);
+    setIsTerminalRunning(true);
+
+    const ws = new WebSocket('ws://127.0.0.1:8000/api/v1/ws/terminal');
+    wsRef.current = ws;
+
+    ws.onopen = () => {
+      ws.send(JSON.stringify({
+        type: 'run',
+        activeFile: fileToRun,
+        code: files[fileToRun].content,
+        files: pyFilesMap,
+      }));
+    };
+
+    ws.onmessage = (event) => {
+      const msg = JSON.parse(event.data);
+      if (msg.type === 'output' || msg.type === 'error') {
+        setTerminalOutput((prev) => prev + msg.data);
+      } else if (msg.type === 'exit') {
+        setTerminalOutput((prev) => prev + msg.data);
+        setIsTerminalRunning(false);
+      }
+    };
+
+    ws.onerror = () => {
+      setTerminalOutput((prev) => prev + `\n[Terminal WebSocket Error] Ensure FastAPI backend is running.\n`);
+      setIsTerminalRunning(false);
+    };
+
+    ws.onclose = () => {
+      setIsTerminalRunning(false);
+    };
+  };
+
+  const handleTerminalInput = (text) => {
+    setTerminalOutput((prev) => prev + `${text}\n`);
+
+    if (isTerminalRunning && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'stdin', data: text }));
+      return;
+    }
+
+    const cmd = text.trim();
+    if (cmd === 'clear' || cmd === 'cls') {
+      setTerminalOutput('Interactive Terminal Ready.\n');
+    } else if (cmd.startsWith('python ')) {
+      const fileName = cmd.replace('python ', '').trim();
+      runPythonInteractive(fileName);
+    } else if (cmd) {
+      setTerminalOutput((prev) => prev + `Command not recognized. Type "python main.py" or "clear".\n`);
+    }
+  };
+
+  const handleStopProcess = () => {
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'kill' }));
+    }
+  };
+
   const handleRunCode = async () => {
     if (activeFile && activeFile.endsWith('.py')) {
-      const pyCode = files[activeFile]?.content || '';
-      setTerminalOutput(prev => prev + `\n> Running ${activeFile}...\n`);
-      const res = await executePythonCode(pyCode);
-      if (res.output) {
-        setTerminalOutput(prev => prev + `${res.output}`);
-      }
-      if (res.error) {
-        setTerminalOutput(prev => prev + `[Python Error]\n${res.error}`);
-      }
-      if (!res.error) {
-        setTerminalOutput(prev => prev + `> Executed successfully.\n`);
-      }
+      runPythonInteractive(activeFile);
       return;
     }
 
@@ -300,14 +616,13 @@ const handleGenerateWorkspace = async (prompt) => {
     }
   };
 
-  // Trigger Backend AI Audit
   const handleAudit = async () => {
     if (!currentFileObj || !activeFile) {
       setAuditLog('Please create or open a file first before running AI Audit.');
       return;
     }
     setIsAuditing(true);
-    setAuditLog(`AI is analyzing ${activeFile} for bugs and logic errors...`);
+    setAuditLog(`AI is inspecting ${activeFile} (${currentFileObj.language}) for syntax, logic, and security bugs...`);
 
     const result = await auditCodeWithAI(currentFileObj.content, currentFileObj.language);
     
@@ -318,7 +633,6 @@ const handleGenerateWorkspace = async (prompt) => {
     setIsAuditing(false);
   };
 
-  // Accept AI Fix
   const handleAcceptFix = () => {
     if (fixedCode && activeFile) {
       handleCodeChange(fixedCode);
@@ -329,7 +643,13 @@ const handleGenerateWorkspace = async (prompt) => {
 
   return (
     <div className="h-screen w-screen bg-[#1e1e1e] text-gray-200 flex flex-col font-sans overflow-hidden">
-      <TopBar onRunCode={handleRunCode} onDownloadZIP={handleDownloadZIP} />
+      <TopBar
+        onRunCode={handleRunCode}
+        onOpenGitHubModal={() => setIsGitHubModalOpen(true)}
+        onDownloadZIP={handleDownloadZIP}
+        onOpenSaveModal={() => setIsSaveModalOpen(true)}
+        currentProject={currentProject}
+      />
 
       <div className="flex-1 flex overflow-hidden">
         <FileExplorer
@@ -346,6 +666,9 @@ const handleGenerateWorkspace = async (prompt) => {
           onCreateFolder={handleCreateFolder}
           onDeleteFile={handleDeleteFile}
           onDeleteFolder={handleDeleteFolder}
+          user={user}
+          onOpenHistory={handleOpenHistoryModal}
+          onLogout={onLogout}
         />
 
         <div className="flex-1 flex flex-col bg-[#1e1e1e]">
@@ -364,21 +687,50 @@ const handleGenerateWorkspace = async (prompt) => {
 
           <TerminalConsole
             output={terminalOutput}
-            onClear={() => setTerminalOutput('Terminal Console Ready.\n')}
+            onClear={() => setTerminalOutput('Interactive Terminal Ready.\n')}
+            onSendInput={handleTerminalInput}
+            onStopProcess={handleStopProcess}
+            isRunning={isTerminalRunning}
           />
         </div>
 
-       <AIAuditorPanel
-  activeFile={activeFile || 'file'}
-  auditLog={auditLog}
-  isAuditing={isAuditing}
-  onAudit={handleAudit}
-  isGenerating={isGenerating}
-  onGenerateWorkspace={handleGenerateWorkspace}
-  buildLog={buildLog}
-  generatedFilesList={generatedFilesList}
-/>
+        <AIAuditorPanel
+          activeFile={activeFile || 'file'}
+          auditLog={auditLog}
+          isAuditing={isAuditing}
+          onAudit={handleAudit}
+          isGenerating={isGenerating}
+          onGenerateWorkspace={handleGenerateWorkspace}
+          chatMessages={chatMessages}
+          onClearChat={handleClearChat}
+          workspaceFileNames={Object.keys(files)}
+        />
       </div>
+
+      <SaveProjectModal
+        isOpen={isSaveModalOpen}
+        onClose={() => setIsSaveModalOpen(false)}
+        currentProject={currentProject}
+        onSaveProject={handleSaveProject}
+      />
+
+      <ProjectHistoryModal
+        isOpen={isHistoryModalOpen}
+        onClose={() => setIsHistoryModalOpen(false)}
+        projects={savedProjects}
+        loading={loadingHistory}
+        activeProjectId={currentProject?.id}
+        onOpenProject={handleLoadProjectFromHistory}
+        onDeleteProject={handleDeleteProjectFromHistory}
+      />
+
+    <PushGitHubModal
+        isOpen={isGitHubModalOpen}
+        onClose={() => setIsGitHubModalOpen(false)}
+        files={files}
+        defaultRepoName={currentProject?.name}
+        token={token}
+      />
     </div>
   );
 }
