@@ -91,6 +91,21 @@ const detectLanguage = (fileName) => {
   return 'plaintext';
 };
 
+const BACKEND_RUNNABLE_EXTS = ['.py', '.js', '.mjs', '.cjs', '.php', '.java', '.go'];
+
+const isBackendRunnable = (fileName) =>
+  Boolean(fileName && BACKEND_RUNNABLE_EXTS.some((ext) => fileName.toLowerCase().endsWith(ext)));
+
+const getRunDisplayCommand = (fileName) => {
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith('.py')) return `python ${fileName}`;
+  if (lower.endsWith('.js') || lower.endsWith('.mjs') || lower.endsWith('.cjs')) return `node ${fileName}`;
+  if (lower.endsWith('.php')) return `php ${fileName}`;
+  if (lower.endsWith('.java')) return `javac ${fileName} && java ${fileName.replace(/\.java$/i, '')}`;
+  if (lower.endsWith('.go')) return `go run ${fileName}`;
+  return fileName;
+};
+
 export default function IDE({ user, token, onLogout }) {
   const [files, setFiles] = useState(INITIAL_FILES);
   const [folders, setFolders] = useState([]);
@@ -103,6 +118,7 @@ export default function IDE({ user, token, onLogout }) {
   const [terminalOutput, setTerminalOutput] = useState('Interactive Terminal Ready.\n');
   const [isTerminalRunning, setIsTerminalRunning] = useState(false);
   const wsRef = useRef(null);
+  const isRunningRef = useRef(false);
 
   // Saved Projects & History State
   const [currentProject, setCurrentProject] = useState(null); // { id, name }
@@ -507,25 +523,29 @@ export default function IDE({ user, token, onLogout }) {
     saveAs(content, `${currentProject?.name || 'devpilot_project'}.zip`);
   };
 
-  const runPythonInteractive = (targetFileName) => {
-    const fileToRun = targetFileName || (activeFile && activeFile.endsWith('.py') ? activeFile : null);
+  const setRunningState = (val) => {
+    isRunningRef.current = val;
+    setIsTerminalRunning(val);
+  };
+
+  const runInteractiveProcess = (targetFileName) => {
+    const fileToRun = targetFileName || (isBackendRunnable(activeFile) ? activeFile : null);
     if (!fileToRun || !files[fileToRun]) {
-      setTerminalOutput((prev) => prev + `\n> Python file not found: ${fileToRun || 'none'}\n`);
+      setTerminalOutput((prev) => prev + `\n> Executable file not found: ${fileToRun || 'none'}\n`);
       return;
     }
 
     if (wsRef.current) {
+      wsRef.current.onclose = null;
       wsRef.current.close();
     }
 
-    const pyFilesMap = Object.fromEntries(
-      Object.entries(files)
-        .filter(([name]) => name.endsWith('.py'))
-        .map(([name, fileObj]) => [name, fileObj.content])
+    const allFilesMap = Object.fromEntries(
+      Object.entries(files).map(([name, fileObj]) => [name, fileObj.content])
     );
 
-    setTerminalOutput((prev) => prev + `\n> python ${fileToRun}\n`);
-    setIsTerminalRunning(true);
+    setTerminalOutput((prev) => prev + `\n> ${getRunDisplayCommand(fileToRun)}\n`);
+    setRunningState(true);
 
     const ws = new WebSocket('ws://127.0.0.1:8000/api/v1/ws/terminal');
     wsRef.current = ws;
@@ -535,7 +555,7 @@ export default function IDE({ user, token, onLogout }) {
         type: 'run',
         activeFile: fileToRun,
         code: files[fileToRun].content,
-        files: pyFilesMap,
+        files: allFilesMap,
       }));
     };
 
@@ -545,24 +565,28 @@ export default function IDE({ user, token, onLogout }) {
         setTerminalOutput((prev) => prev + msg.data);
       } else if (msg.type === 'exit') {
         setTerminalOutput((prev) => prev + msg.data);
-        setIsTerminalRunning(false);
+        setRunningState(false);
+        ws.close();
       }
     };
 
     ws.onerror = () => {
-      setTerminalOutput((prev) => prev + `\n[Terminal WebSocket Error] Ensure FastAPI backend is running.\n`);
-      setIsTerminalRunning(false);
+      setTerminalOutput((prev) => prev + `\n[Terminal WebSocket Error] Ensure FastAPI backend is running on 127.0.0.1:8000.\n`);
+      setRunningState(false);
     };
 
     ws.onclose = () => {
-      setIsTerminalRunning(false);
+      setRunningState(false);
+      if (wsRef.current === ws) {
+        wsRef.current = null;
+      }
     };
   };
 
   const handleTerminalInput = (text) => {
     setTerminalOutput((prev) => prev + `${text}\n`);
 
-    if (isTerminalRunning && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN && isRunningRef.current) {
       wsRef.current.send(JSON.stringify({ type: 'stdin', data: text }));
       return;
     }
@@ -570,11 +594,30 @@ export default function IDE({ user, token, onLogout }) {
     const cmd = text.trim();
     if (cmd === 'clear' || cmd === 'cls') {
       setTerminalOutput('Interactive Terminal Ready.\n');
-    } else if (cmd.startsWith('python ')) {
-      const fileName = cmd.replace('python ', '').trim();
-      runPythonInteractive(fileName);
+      return;
+    }
+
+    const pyMatch = cmd.match(/^python3?\s+(.+)$/i);
+    const nodeMatch = cmd.match(/^node\s+(.+)$/i);
+    const phpMatch = cmd.match(/^php\s+(.+)$/i);
+    const javaMatch = cmd.match(/^java(?:c)?\s+(.+)$/i);
+    const goMatch = cmd.match(/^go\s+run\s+(.+)$/i);
+
+    const matchedFile =
+      (pyMatch && pyMatch[1].trim()) ||
+      (nodeMatch && nodeMatch[1].trim()) ||
+      (phpMatch && phpMatch[1].trim()) ||
+      (javaMatch && (javaMatch[1].trim().endsWith('.java') ? javaMatch[1].trim() : `${javaMatch[1].trim()}.java`)) ||
+      (goMatch && goMatch[1].trim());
+
+    if (matchedFile) {
+      runInteractiveProcess(matchedFile);
     } else if (cmd) {
-      setTerminalOutput((prev) => prev + `Command not recognized. Type "python main.py" or "clear".\n`);
+      setTerminalOutput(
+        (prev) =>
+          prev +
+          `Command not recognized. Click "Run Code" or type: python main.py | node index.js | php index.php | java Main.java | go run main.go | clear\n`
+      );
     }
   };
 
@@ -585,8 +628,23 @@ export default function IDE({ user, token, onLogout }) {
   };
 
   const handleRunCode = async () => {
-    if (activeFile && activeFile.endsWith('.py')) {
-      runPythonInteractive(activeFile);
+    if (activeFile && isBackendRunnable(activeFile)) {
+      const isFrontendDomJs =
+        activeFile.endsWith('.js') &&
+        Boolean(files['index.html']) &&
+        /document\.|window\./.test(files[activeFile]?.content || '');
+
+      if (!isFrontendDomJs) {
+        runInteractiveProcess(activeFile);
+        return;
+      }
+    }
+
+    const firstBackendFile = Object.keys(files).find(
+      (f) => isBackendRunnable(f) && !(f.endsWith('.js') && files['index.html'])
+    );
+    if (firstBackendFile) {
+      runInteractiveProcess(firstBackendFile);
       return;
     }
 
@@ -594,25 +652,25 @@ export default function IDE({ user, token, onLogout }) {
     const targetCode = files[targetFile]?.content || '';
 
     if (!targetCode) {
-      setTerminalOutput(prev => prev + `\n> No executable JS or Python file selected.\n`);
+      setTerminalOutput((prev) => prev + `\n> No executable file selected.\n`);
       return;
     }
 
     const logs = [];
     const customConsole = {
-      log: (...args) => logs.push(args.map(arg => typeof arg === 'object' ? JSON.stringify(arg) : String(arg)).join(' ')),
-      warn: (...args) => logs.push('[WARN] ' + args.map(arg => typeof arg === 'object' ? JSON.stringify(arg) : String(arg)).join(' ')),
-      error: (...args) => logs.push('[ERROR] ' + args.map(arg => typeof arg === 'object' ? JSON.stringify(arg) : String(arg)).join(' ')),
+      log: (...args) => logs.push(args.map((arg) => (typeof arg === 'object' ? JSON.stringify(arg) : String(arg))).join(' ')),
+      warn: (...args) => logs.push('[WARN] ' + args.map((arg) => (typeof arg === 'object' ? JSON.stringify(arg) : String(arg))).join(' ')),
+      error: (...args) => logs.push('[ERROR] ' + args.map((arg) => (typeof arg === 'object' ? JSON.stringify(arg) : String(arg))).join(' ')),
     };
 
     try {
       const execute = new Function('console', targetCode);
       execute(customConsole);
-      
+
       const outputText = logs.length > 0 ? `\n${logs.join('\n')}` : '';
-      setTerminalOutput(prev => prev + `\n> Running ${targetFile}...${outputText}\n> Executed successfully.\n`);
+      setTerminalOutput((prev) => prev + `\n> Running ${targetFile}...${outputText}\n> Executed successfully.\n`);
     } catch (err) {
-      setTerminalOutput(prev => prev + `\n> Running ${targetFile}...\n[Runtime Error] ${err.message}\n`);
+      setTerminalOutput((prev) => prev + `\n> Running ${targetFile}...\n[Runtime Error] ${err.message}\n`);
     }
   };
 
@@ -625,7 +683,7 @@ export default function IDE({ user, token, onLogout }) {
     setAuditLog(`AI is inspecting ${activeFile} (${currentFileObj.language}) for syntax, logic, and security bugs...`);
 
     const result = await auditCodeWithAI(currentFileObj.content, currentFileObj.language);
-    
+
     setFixedCode(result.fixed_code || currentFileObj.content);
     setAuditLog(result.explanation || 'AI Audit finished. Review changes in Split Diff View.');
     setShowDiff(true);
@@ -724,7 +782,7 @@ export default function IDE({ user, token, onLogout }) {
         onDeleteProject={handleDeleteProjectFromHistory}
       />
 
-    <PushGitHubModal
+      <PushGitHubModal
         isOpen={isGitHubModalOpen}
         onClose={() => setIsGitHubModalOpen(false)}
         files={files}
