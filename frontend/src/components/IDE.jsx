@@ -13,68 +13,68 @@ import PushGitHubModal from './PushGitHubModal';
 
 const API_BASE = 'http://127.0.0.1:8000/api/v1';
 
-const INITIAL_FILES = {
-  'index.html': {
-    language: 'html',
-    content: `<div class="card">
-  <h1>DevPilot AI Live App</h1>
-  <p id="status">Click the button below to test interactive JS!</p>
-  <button id="actionBtn">Run Interactive Test</button>
-</div>`
-  },
-  'style.css': {
-    language: 'css',
-    content: `body {
-  font-family: 'Segoe UI', sans-serif;
-  background: #0f172a;
-  color: #f8fafc;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  height: 100vh;
-  margin: 0;
-}
-.card {
-  background: #1e293b;
-  padding: 2rem;
-  border-radius: 12px;
-  text-align: center;
-  box-shadow: 0 10px 25px rgba(0,0,0,0.4);
-  border: 1px solid #334155;
-}
-button {
-  background: #3b82f6;
-  color: white;
-  border: none;
-  padding: 10px 20px;
-  border-radius: 6px;
-  font-size: 14px;
-  cursor: pointer;
-  margin-top: 12px;
-}
-button:hover {
-  background: #2563eb;
-}`
-  },
-  'main.js': {
-    language: 'javascript',
-    content: `// DevPilot AI Workspace
-function calculateTotal(items) {
-    let total = 0;
-    for (let i = 0; i <= items.length; i++) { // Bug: <= causes out of bounds
-        total += items[i].price;
-    }
-    return total;
-}
+const INITIAL_FILES = {};
+//   'index.html': {
+//     language: 'html',
+//     content: `<div class="card">
+//   <h1>DevPilot AI Live App</h1>
+//   <p id="status">Click the button below to test interactive JS!</p>
+//   <button id="actionBtn">Run Interactive Test</button>
+// </div>`
+//   },
+//   'style.css': {
+//     language: 'css',
+//     content: `body {
+//   font-family: 'Segoe UI', sans-serif;
+//   background: #0f172a;
+//   color: #f8fafc;
+//   display: flex;
+//   justify-content: center;
+//   align-items: center;
+//   height: 100vh;
+//   margin: 0;
+// }
+// .card {
+//   background: #1e293b;
+//   padding: 2rem;
+//   border-radius: 12px;
+//   text-align: center;
+//   box-shadow: 0 10px 25px rgba(0,0,0,0.4);
+//   border: 1px solid #334155;
+// }
+// button {
+//   background: #3b82f6;
+//   color: white;
+//   border: none;
+//   padding: 10px 20px;
+//   border-radius: 6px;
+//   font-size: 14px;
+//   cursor: pointer;
+//   margin-top: 12px;
+// }
+// button:hover {
+//   background: #2563eb;
+// }`
+//   },
+//   'main.js': {
+//     language: 'javascript',
+//     content: `// DevPilot AI Workspace
+// function calculateTotal(items) {
+//     let total = 0;
+//     for (let i = 0; i <= items.length; i++) { // Bug: <= causes out of bounds
+//         total += items[i].price;
+//     }
+//     return total;
+// }
 
-const btn = document.getElementById('actionBtn');
-if (btn) {
-  btn.addEventListener('click', () => {
-    document.getElementById('status').innerText = 'JavaScript Connected & Working Live!';
-  });
-}`
-  }
-};
+// const btn = document.getElementById('actionBtn');
+// if (btn) {
+//   btn.addEventListener('click', () => {
+//     document.getElementById('status').innerText = 'JavaScript Connected & Working Live!';
+//   });
+// }`
+//   }
+// };
 
 const detectLanguage = (fileName) => {
   if (fileName.endsWith('.html')) return 'html';
@@ -109,7 +109,7 @@ const getRunDisplayCommand = (fileName) => {
 export default function IDE({ user, token, onLogout }) {
   const [files, setFiles] = useState(INITIAL_FILES);
   const [folders, setFolders] = useState([]);
-  const [activeFile, setActiveFile] = useState('main.js');
+  const [activeFile, setActiveFile] = useState(null);
   const [fixedCode, setFixedCode] = useState('');
   const [showDiff, setShowDiff] = useState(false);
   const [activeTab, setActiveTab] = useState('editor');

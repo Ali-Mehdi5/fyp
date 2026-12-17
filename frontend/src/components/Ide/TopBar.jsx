@@ -1,12 +1,15 @@
-import { Play, Download, Sparkles, Save, FolderCheck, GitBranch } from 'lucide-react';
+import { Play, Download, Save, FolderCheck, GitBranch } from 'lucide-react';
+import devpilotLogo from '../../assets/Logo.webp';
 
 export default function TopBar({ onRunCode, onDownloadZIP, onOpenSaveModal, onOpenGitHubModal, currentProject }) {
   return (
     <header className="h-12 bg-[#252526] border-b border-[#333333] flex items-center justify-between px-4">
       <div className="flex items-center space-x-3">
-        <div className="bg-blue-600 p-1.5 rounded-lg flex items-center justify-center">
-          <Sparkles className="w-4 h-4 text-white" />
-        </div>
+        <img
+          src={devpilotLogo}
+          alt="DevPilot AI"
+          className="h-7 w-7 object-contain"
+        />
         <span className="font-semibold text-sm tracking-wide text-white">DevPilot AI Workspace</span>
         {currentProject && (
           <span className="flex items-center space-x-1 text-[11px] bg-[#1e1e1e] border border-[#3d3d3d] text-blue-300 px-2.5 py-0.5 rounded-full">

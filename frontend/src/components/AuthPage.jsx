@@ -1,6 +1,7 @@
 import { useState } from 'react';
+import devpilotLogo from '../assets/Logo.webp';
 import {
-  Sparkles, Eye, EyeOff, CheckCircle2, XCircle,
+   Eye, EyeOff, CheckCircle2, XCircle,
   Lock, Mail, User, AtSign, ShieldCheck, ArrowLeft, RefreshCw
 } from 'lucide-react';
 
@@ -158,13 +159,17 @@ export default function AuthPage({ onAuthSuccess }) {
       <div className="w-full max-w-md bg-[#181b23] border border-[#2a2f3d] rounded-2xl shadow-2xl p-8">
         {/* Logo & Title */}
         <div className="flex flex-col items-center text-center mb-6">
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center shadow-lg mb-3">
-            {mode === 'verify' ? (
+          {mode === 'verify' ? (
+            <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center shadow-lg mb-3">
               <ShieldCheck className="w-6 h-6 text-white" />
-            ) : (
-              <Sparkles className="w-6 h-6 text-white" />
-            )}
-          </div>
+            </div>
+          ) : (
+            <img
+              src={devpilotLogo}
+              alt="DevPilot AI"
+              className="w-16 h-16 object-contain mb-3"
+            />
+          )}
           <h1 className="text-2xl font-bold tracking-tight text-white">
             {mode === 'verify' ? 'Verify Your Email' : 'DevPilot AI'}
           </h1>
