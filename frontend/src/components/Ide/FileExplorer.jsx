@@ -41,6 +41,7 @@ export default function FileExplorer({
     if (baseName.endsWith('.css')) return <FileCode className="w-3.5 h-3.5 text-blue-400 shrink-0" />;
     if (baseName.endsWith('.js') || baseName.endsWith('.jsx')) return <FileCode className="w-3.5 h-3.5 text-yellow-400 shrink-0" />;
     if (baseName.endsWith('.py')) return <FileCode className="w-3.5 h-3.5 text-emerald-400 shrink-0" />;
+    if (baseName.endsWith('.java')) return <FileCode className="w-3.5 h-3.5 text-red-400 shrink-0" />;
     return <FileText className="w-3.5 h-3.5 text-gray-400 shrink-0" />;
   };
 
