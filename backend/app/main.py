@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
-from app.api.routes import health, projects, requirements, generate, execute, workspace_gen, auth_projects, github_push
+from app.api.routes import health, projects, requirements, generate, execute, workspace_gen, auth_projects, github_push, forgot_password
 
 app = FastAPI(
     title=settings.APP_NAME,
@@ -31,6 +31,7 @@ app.include_router(projects.router, prefix=settings.API_V1_STR)
 app.include_router(requirements.router, prefix=settings.API_V1_STR)
 app.include_router(generate.router, prefix=settings.API_V1_STR)
 app.include_router(github_push.router, prefix="/api/v1")
+app.include_router(forgot_password.router, prefix="/api/v1")
 
 @app.get("/")
 def root():

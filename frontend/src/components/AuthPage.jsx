@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import ForgotPassword from './ForgotPassword';
 import devpilotLogo from '../assets/Logo.webp';
 import {
    Eye, EyeOff, CheckCircle2, XCircle,
@@ -21,6 +22,11 @@ export default function AuthPage({ onAuthSuccess }) {
   const [infoMsg, setInfoMsg] = useState('');
   const [loading, setLoading] = useState(false);
   const [resending, setResending] = useState(false);
+  const [showForgot, setShowForgot] = useState(false);
+
+  if (showForgot) {
+    return <ForgotPassword onBackToLogin={() => setShowForgot(false)} />;
+  }
 
   const passwordChecks = [
     { label: 'At least 8 characters', ok: password.length >= 8 },
@@ -347,6 +353,18 @@ export default function AuthPage({ onAuthSuccess }) {
                   </button>
                 </div>
               </div>
+
+                {mode === 'login' && (
+                <div className="flex justify-end -mt-2">
+                  <button
+                    type="button"
+                    onClick={() => { setShowForgot(true); setError(''); setInfoMsg(''); }}
+                    className="text-xs text-blue-400 hover:text-blue-300"
+                  >
+                    Forgot Password?
+                  </button>
+                </div>
+              )}
 
               {mode === 'signup' && (
                 <div className="bg-[#10131a] border border-[#252a37] rounded-lg p-3 space-y-1.5">
