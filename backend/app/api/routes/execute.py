@@ -13,7 +13,7 @@ from app.services.ai_service import ai_service
 
 router = APIRouter()
 
-SUPPORTED_EXTS = (".py", ".js", ".mjs", ".cjs", ".php", ".java", ".go", ".json", ".txt", ".env")
+SUPPORTED_EXTS = (".py", ".js", ".mjs", ".ts", ".tsx",".cjs", ".php", ".java", ".go", ".json", ".txt", ".env")
 
 
 def build_run_command(tmpdir: str, active_file: str, code: str):
@@ -31,7 +31,16 @@ def build_run_command(tmpdir: str, active_file: str, code: str):
         if not node_bin:
             return None, "Node.js is not installed or not in system PATH."
         return [node_bin, target_script], None
-
+    
+    if ext in (".ts", ".tsx"):
+        tsx_bin = shutil.which("tsx")
+        if tsx_bin:
+            return [tsx_bin, target_script], None
+        npx_bin = shutil.which("npx")
+        if npx_bin:
+            return [npx_bin, "--yes", "tsx", target_script], None
+        return None, "TypeScript runner (tsx) is not installed or not in system PATH."
+    
     if ext == ".php":
         php_bin = shutil.which("php")
         if not php_bin:
@@ -62,7 +71,7 @@ def build_run_command(tmpdir: str, active_file: str, code: str):
             return None, f"Java Compilation Error:\n{comp.stderr}"
         return [java_bin, "-cp", os.path.dirname(java_file), class_name], None
 
-    return None, f"Unsupported executable file type '{ext}'. Supported: .py, .js, .php, .java, .go"
+    return None, f"Unsupported executable file type '{ext}'. Supported: .py, .js,.ts, .tsx, .php, .java, .go"
 
 
 # --- 1. Real-Time Interactive WebSocket Terminal (All 5 Backend Languages + Live Stdin) ---
@@ -229,6 +238,8 @@ async def execute_code(req: CodeExecuteRequest):
         "python": "main.py",
         "javascript": "index.js",
         "node": "index.js",
+        "typescript": "index.ts",
+        "ts": "index.ts",
         "php": "index.php",
         "java": "Main.java",
         "go": "main.go",

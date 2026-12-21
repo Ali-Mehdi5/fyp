@@ -91,7 +91,7 @@ const detectLanguage = (fileName) => {
   return 'plaintext';
 };
 
-const BACKEND_RUNNABLE_EXTS = ['.py', '.js', '.mjs', '.cjs', '.php', '.java', '.go'];
+const BACKEND_RUNNABLE_EXTS = ['.py', '.js', '.mjs', '.cjs', '.php', '.java', '.go','.ts','.tsx'];
 
 const isBackendRunnable = (fileName) =>
   Boolean(fileName && BACKEND_RUNNABLE_EXTS.some((ext) => fileName.toLowerCase().endsWith(ext)));
@@ -103,6 +103,7 @@ const getRunDisplayCommand = (fileName) => {
   if (lower.endsWith('.php')) return `php ${fileName}`;
   if (lower.endsWith('.java')) return `javac ${fileName} && java ${fileName.replace(/\.java$/i, '')}`;
   if (lower.endsWith('.go')) return `go run ${fileName}`;
+  if (lower.endsWith('.ts') || lower.endsWith('.tsx')) return `tsx ${fileName}`;
   return fileName;
 };
 
@@ -602,13 +603,16 @@ export default function IDE({ user, token, onLogout }) {
     const phpMatch = cmd.match(/^php\s+(.+)$/i);
     const javaMatch = cmd.match(/^java(?:c)?\s+(.+)$/i);
     const goMatch = cmd.match(/^go\s+run\s+(.+)$/i);
+    const tsMatch = cmd.match(/^(?:tsx|ts-node|npx\s+tsx)\s+(.+)$/i);
 
     const matchedFile =
       (pyMatch && pyMatch[1].trim()) ||
       (nodeMatch && nodeMatch[1].trim()) ||
       (phpMatch && phpMatch[1].trim()) ||
+      (tsMatch && tsMatch[1].trim()) ||
       (javaMatch && (javaMatch[1].trim().endsWith('.java') ? javaMatch[1].trim() : `${javaMatch[1].trim()}.java`)) ||
       (goMatch && goMatch[1].trim());
+      
 
     if (matchedFile) {
       runInteractiveProcess(matchedFile);
@@ -648,7 +652,10 @@ export default function IDE({ user, token, onLogout }) {
       return;
     }
 
-    const targetFile = activeFile && activeFile.endsWith('.js') ? activeFile : 'main.js';
+    const targetFile =
+        activeFile && /\.(js|ts|tsx)$/i.test(activeFile)
+           ? activeFile
+           : 'main.js';
     const targetCode = files[targetFile]?.content || '';
 
     if (!targetCode) {
