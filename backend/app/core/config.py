@@ -17,6 +17,7 @@ class Settings(BaseSettings):
         "http://127.0.0.1:3000",
         "http://localhost:8000",
         "http://127.0.0.1:8000",
+        "https://fyp-psi-lemon.vercel.app"
     ]
 
     DATABASE_URL: str = "postgresql+psycopg2://postgres:12345@localhost:5432/devpilot_db"

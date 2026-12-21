@@ -6,8 +6,7 @@ import {
   Lock, Mail, User, AtSign, ShieldCheck, ArrowLeft, RefreshCw
 } from 'lucide-react';
 
-const API_BASE = 'http://127.0.0.1:8000/api/v1';
-
+const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api/v1';
 export default function AuthPage({ onAuthSuccess }) {
   const [mode, setMode] = useState('login'); // 'login' | 'signup' | 'verify'
   const [fullName, setFullName] = useState('');

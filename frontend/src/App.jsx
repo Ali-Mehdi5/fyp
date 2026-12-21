@@ -20,13 +20,13 @@ function App() {
   };
 
   const handleLogout = async () => {
-    try {
-      if (token) {
-        await fetch('http://127.0.0.1:8000/api/v1/auth/logout', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}` },
-        });
-      }
+  try {
+    if (token) {
+      await fetch(`${API_BASE}/auth/logout`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+    }
     } catch {
       // Ignore network errors on logout
     }

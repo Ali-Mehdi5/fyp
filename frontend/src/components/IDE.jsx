@@ -11,7 +11,7 @@ import ProjectHistoryModal from './ProjectHistoryModal';
 import { auditCodeWithAI, generateWorkspaceWithAI } from '../api/client';
 import PushGitHubModal from './PushGitHubModal';
 
-const API_BASE = 'http://127.0.0.1:8000/api/v1';
+const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api/v1';
 
 const INITIAL_FILES = {};
 //   'index.html': {
@@ -548,7 +548,7 @@ export default function IDE({ user, token, onLogout }) {
     setTerminalOutput((prev) => prev + `\n> ${getRunDisplayCommand(fileToRun)}\n`);
     setRunningState(true);
 
-    const ws = new WebSocket('ws://127.0.0.1:8000/api/v1/ws/terminal');
+   const ws = new WebSocket(`${WS_BASE}/ws/terminal`);
     wsRef.current = ws;
 
     ws.onopen = () => {
@@ -572,7 +572,12 @@ export default function IDE({ user, token, onLogout }) {
     };
 
     ws.onerror = () => {
-      setTerminalOutput((prev) => prev + `\n[Terminal WebSocket Error] Ensure FastAPI backend is running on 127.0.0.1:8000.\n`);
+      const backendOrigin = API_BASE.replace(/\/api\/v1\/?$/, '');
+      setTerminalOutput(
+        (prev) =>
+          prev +
+          `\n[Terminal WebSocket Error] Ensure FastAPI backend is running on ${backendOrigin}.\n`
+      );
       setRunningState(false);
     };
 

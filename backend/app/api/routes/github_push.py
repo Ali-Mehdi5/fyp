@@ -171,7 +171,10 @@ def get_github_oauth_url(user=Depends(current_user), db: Session = Depends(get_d
     value = f"{user.id}:{secrets.token_urlsafe(12)}"
     query = {
         "client_id": client_id,
-        "redirect_uri": "http://127.0.0.1:8000/api/v1/github/oauth/callback",
+       "redirect_uri": os.getenv(
+      "GITHUB_REDIRECT_URI",
+    "https://devpilot-backend-fdzb.onrender.com/api/v1/github/oauth/callback"
+),
         "scope": "repo user:email",
         "state": f"{value}:{sign_state(value)}",
     }
