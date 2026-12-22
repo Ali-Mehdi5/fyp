@@ -12,69 +12,14 @@ import { auditCodeWithAI, generateWorkspaceWithAI } from '../api/client';
 import PushGitHubModal from './PushGitHubModal';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api/v1';
+const API_ORIGIN = API_BASE.replace(/\/api\/v1\/?$/, '').replace(/\/+$/, '');
+const WS_BASE = (import.meta.env.VITE_WS_URL || API_ORIGIN)
+  .replace(/\/api\/v1\/?$/, '')
+  .replace(/\/+$/, '')
+  .replace(/^https:\/\//i, 'wss://')
+  .replace(/^http:\/\//i, 'ws://');
 
 const INITIAL_FILES = {};
-//   'index.html': {
-//     language: 'html',
-//     content: `<div class="card">
-//   <h1>DevPilot AI Live App</h1>
-//   <p id="status">Click the button below to test interactive JS!</p>
-//   <button id="actionBtn">Run Interactive Test</button>
-// </div>`
-//   },
-//   'style.css': {
-//     language: 'css',
-//     content: `body {
-//   font-family: 'Segoe UI', sans-serif;
-//   background: #0f172a;
-//   color: #f8fafc;
-//   display: flex;
-//   justify-content: center;
-//   align-items: center;
-//   height: 100vh;
-//   margin: 0;
-// }
-// .card {
-//   background: #1e293b;
-//   padding: 2rem;
-//   border-radius: 12px;
-//   text-align: center;
-//   box-shadow: 0 10px 25px rgba(0,0,0,0.4);
-//   border: 1px solid #334155;
-// }
-// button {
-//   background: #3b82f6;
-//   color: white;
-//   border: none;
-//   padding: 10px 20px;
-//   border-radius: 6px;
-//   font-size: 14px;
-//   cursor: pointer;
-//   margin-top: 12px;
-// }
-// button:hover {
-//   background: #2563eb;
-// }`
-//   },
-//   'main.js': {
-//     language: 'javascript',
-//     content: `// DevPilot AI Workspace
-// function calculateTotal(items) {
-//     let total = 0;
-//     for (let i = 0; i <= items.length; i++) { // Bug: <= causes out of bounds
-//         total += items[i].price;
-//     }
-//     return total;
-// }
-
-// const btn = document.getElementById('actionBtn');
-// if (btn) {
-//   btn.addEventListener('click', () => {
-//     document.getElementById('status').innerText = 'JavaScript Connected & Working Live!';
-//   });
-// }`
-//   }
-// };
 
 const detectLanguage = (fileName) => {
   if (fileName.endsWith('.html')) return 'html';
@@ -91,7 +36,7 @@ const detectLanguage = (fileName) => {
   return 'plaintext';
 };
 
-const BACKEND_RUNNABLE_EXTS = ['.py', '.js', '.mjs', '.cjs', '.php', '.java', '.go','.ts','.tsx'];
+const BACKEND_RUNNABLE_EXTS = ['.py', '.js', '.mjs', '.cjs', '.php', '.java', '.go', '.ts', '.tsx'];
 
 const isBackendRunnable = (fileName) =>
   Boolean(fileName && BACKEND_RUNNABLE_EXTS.some((ext) => fileName.toLowerCase().endsWith(ext)));
@@ -122,7 +67,7 @@ export default function IDE({ user, token, onLogout }) {
   const isRunningRef = useRef(false);
 
   // Saved Projects & History State
-  const [currentProject, setCurrentProject] = useState(null); // { id, name }
+  const [currentProject, setCurrentProject] = useState(null);
   const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
   const [isGitHubModalOpen, setIsGitHubModalOpen] = useState(false);
@@ -355,7 +300,7 @@ export default function IDE({ user, token, onLogout }) {
 
   const handleCodeChange = (newValue) => {
     if (!activeFile) return;
-    setFiles(prev => ({
+    setFiles((prev) => ({
       ...prev,
       [activeFile]: {
         ...prev[activeFile],
@@ -372,13 +317,13 @@ export default function IDE({ user, token, onLogout }) {
       current = current ? `${current}/${part}` : part;
       pathsToAdd.push(current);
     }
-    setFolders(prev => Array.from(new Set([...prev, ...pathsToAdd])));
+    setFolders((prev) => Array.from(new Set([...prev, ...pathsToAdd])));
   };
 
   const handleDeleteFolder = (folderPath) => {
-    setFolders(prev => prev.filter(f => f !== folderPath && !f.startsWith(`${folderPath}/`)));
+    setFolders((prev) => prev.filter((f) => f !== folderPath && !f.startsWith(`${folderPath}/`)));
     const updatedFiles = { ...files };
-    Object.keys(updatedFiles).forEach(path => {
+    Object.keys(updatedFiles).forEach((path) => {
       if (path.startsWith(`${folderPath}/`)) {
         delete updatedFiles[path];
       }
@@ -401,7 +346,7 @@ export default function IDE({ user, token, onLogout }) {
       return;
     }
     const defaultComment = filePath.endsWith('.py') ? `# ${filePath}\n` : `// ${filePath}\n`;
-    setFiles(prev => ({
+    setFiles((prev) => ({
       ...prev,
       [filePath]: {
         language: detectLanguage(filePath),
@@ -518,9 +463,9 @@ export default function IDE({ user, token, onLogout }) {
     Object.entries(files).forEach(([path, file]) => {
       zip.file(path, file.content);
     });
-    zip.file("README.md", "# DevPilot AI Generated Project\n\nDownloaded via DevPilot Web IDE.");
+    zip.file('README.md', '# DevPilot AI Generated Project\n\nDownloaded via DevPilot Web IDE.');
 
-    const content = await zip.generateAsync({ type: "blob" });
+    const content = await zip.generateAsync({ type: 'blob' });
     saveAs(content, `${currentProject?.name || 'devpilot_project'}.zip`);
   };
 
@@ -548,7 +493,7 @@ export default function IDE({ user, token, onLogout }) {
     setTerminalOutput((prev) => prev + `\n> ${getRunDisplayCommand(fileToRun)}\n`);
     setRunningState(true);
 
-   const ws = new WebSocket(`${WS_BASE}/ws/terminal`);
+    const ws = new WebSocket(`${WS_BASE}/api/v1/ws/terminal`);
     wsRef.current = ws;
 
     ws.onopen = () => {
@@ -561,22 +506,25 @@ export default function IDE({ user, token, onLogout }) {
     };
 
     ws.onmessage = (event) => {
-      const msg = JSON.parse(event.data);
-      if (msg.type === 'output' || msg.type === 'error') {
-        setTerminalOutput((prev) => prev + msg.data);
-      } else if (msg.type === 'exit') {
-        setTerminalOutput((prev) => prev + msg.data);
-        setRunningState(false);
-        ws.close();
+      try {
+        const msg = JSON.parse(event.data);
+        if (msg.type === 'output' || msg.type === 'error') {
+          setTerminalOutput((prev) => prev + msg.data);
+        } else if (msg.type === 'exit') {
+          setTerminalOutput((prev) => prev + msg.data);
+          setRunningState(false);
+          ws.close();
+        }
+      } catch {
+        setTerminalOutput((prev) => prev + String(event.data));
       }
     };
 
     ws.onerror = () => {
-      const backendOrigin = API_BASE.replace(/\/api\/v1\/?$/, '');
       setTerminalOutput(
         (prev) =>
           prev +
-          `\n[Terminal WebSocket Error] Ensure FastAPI backend is running on ${backendOrigin}.\n`
+          `\n[Terminal WebSocket Error] Ensure FastAPI backend is running on ${API_ORIGIN}.\n`
       );
       setRunningState(false);
     };
@@ -617,7 +565,6 @@ export default function IDE({ user, token, onLogout }) {
       (tsMatch && tsMatch[1].trim()) ||
       (javaMatch && (javaMatch[1].trim().endsWith('.java') ? javaMatch[1].trim() : `${javaMatch[1].trim()}.java`)) ||
       (goMatch && goMatch[1].trim());
-      
 
     if (matchedFile) {
       runInteractiveProcess(matchedFile);
@@ -658,9 +605,9 @@ export default function IDE({ user, token, onLogout }) {
     }
 
     const targetFile =
-        activeFile && /\.(js|ts|tsx)$/i.test(activeFile)
-           ? activeFile
-           : 'main.js';
+      activeFile && /\.(js|ts|tsx)$/i.test(activeFile)
+        ? activeFile
+        : 'main.js';
     const targetCode = files[targetFile]?.content || '';
 
     if (!targetCode) {
