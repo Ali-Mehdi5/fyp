@@ -13,7 +13,7 @@ from app.services.ai_service import ai_service
 
 router = APIRouter()
 
-SUPPORTED_EXTS = (".py", ".js", ".mjs", ".ts", ".tsx",".cjs", ".php", ".java", ".go", ".json", ".txt", ".env")
+SUPPORTED_EXTS = (".py", ".js", ".mjs", ".ts", ".tsx", ".cjs", ".php", ".java", ".go", ".json", ".txt", ".env")
 
 
 def build_run_command(tmpdir: str, active_file: str, code: str):
@@ -31,7 +31,7 @@ def build_run_command(tmpdir: str, active_file: str, code: str):
         if not node_bin:
             return None, "Node.js is not installed or not in system PATH."
         return [node_bin, target_script], None
-    
+
     if ext in (".ts", ".tsx"):
         tsx_bin = shutil.which("tsx")
         if tsx_bin:
@@ -40,13 +40,13 @@ def build_run_command(tmpdir: str, active_file: str, code: str):
         if npx_bin:
             return [npx_bin, "--yes", "tsx", target_script], None
         return None, "TypeScript runner (tsx) is not installed or not in system PATH."
-    
+
     if ext == ".php":
         php_bin = shutil.which("php")
         if not php_bin:
             return None, "PHP CLI is not installed or not in system PATH."
         return [php_bin, "-d", "output_buffering=0", "-d", "implicit_flush=1", target_script], None
-    
+
     if ext == ".go":
         go_bin = shutil.which("go")
         if not go_bin:
@@ -59,7 +59,6 @@ def build_run_command(tmpdir: str, active_file: str, code: str):
         if not javac_bin or not java_bin:
             return None, "Java JDK (javac/java) is not installed or not in system PATH."
 
-        # Match public class name so javac never fails on filename mismatch
         match = re.search(r"\bpublic\s+class\s+([A-Za-z_][A-Za-z0-9_]*)", code)
         class_name = match.group(1) if match else os.path.splitext(os.path.basename(target_script))[0]
         java_file = os.path.join(os.path.dirname(target_script), f"{class_name}.java")
@@ -71,17 +70,37 @@ def build_run_command(tmpdir: str, active_file: str, code: str):
             return None, f"Java Compilation Error:\n{comp.stderr}"
         return [java_bin, "-cp", os.path.dirname(java_file), class_name], None
 
-    return None, f"Unsupported executable file type '{ext}'. Supported: .py, .js,.ts, .tsx, .php, .java, .go"
+    return None, f"Unsupported executable file type '{ext}'. Supported: .py, .js, .ts, .tsx, .php, .java, .go"
 
 
-# --- 1. Real-Time Interactive WebSocket Terminal (All 5 Backend Languages + Live Stdin) ---
 @router.websocket("/ws/terminal")
 async def terminal_websocket(websocket: WebSocket):
     await websocket.accept()
     loop = asyncio.get_running_loop()
+    send_queue: asyncio.Queue = asyncio.Queue()
     process = None
     tmpdir_obj = None
     proc_lock = threading.Lock()
+    closed = False
+
+    async def sender_loop():
+        while not closed:
+            try:
+                payload = await send_queue.get()
+                if payload is None:
+                    break
+                await websocket.send_json(payload)
+            except Exception as e:
+                print(f"[ws sender error] {e!r}")
+                break
+
+    def enqueue_from_thread(payload: dict):
+        if closed:
+            return
+        try:
+            loop.call_soon_threadsafe(send_queue.put_nowait, payload)
+        except Exception as e:
+            print(f"[ws enqueue error] {e!r}")
 
     def start_reader_thread(pipe, is_error=False):
         def reader():
@@ -91,15 +110,12 @@ async def terminal_websocket(websocket: WebSocket):
                     if not ch:
                         break
                     text = ch.decode("utf-8", errors="replace")
-                    asyncio.run_coroutine_threadsafe(
-                        websocket.send_json({
-                            "type": "error" if is_error else "output",
-                            "data": text,
-                        }),
-                        loop,
-                    )
-            except Exception:
-                pass
+                    enqueue_from_thread({
+                        "type": "error" if is_error else "output",
+                        "data": text,
+                    })
+            except Exception as e:
+                print(f"[ws reader error] {e!r}")
 
         t = threading.Thread(target=reader, daemon=True)
         t.start()
@@ -109,21 +125,20 @@ async def terminal_websocket(websocket: WebSocket):
         def watcher():
             try:
                 code_ret = proc.wait()
-                # Wait for stdout/stderr buffers to flush completely before sending exit
-                out_thread.join(timeout=1.0)
-                err_thread.join(timeout=1.0)
-                asyncio.run_coroutine_threadsafe(
-                    websocket.send_json({
-                        "type": "exit",
-                        "data": f"\n[Process exited with code {code_ret}]\n",
-                    }),
-                    loop,
-                )
-            except Exception:
-                pass
+                out_thread.join(timeout=2.0)
+                err_thread.join(timeout=2.0)
+                enqueue_from_thread({
+                    "type": "exit",
+                    "data": f"\n[Process exited with code {code_ret}]\n",
+                })
+            except Exception as e:
+                print(f"[ws watcher error] {e!r}")
 
         t = threading.Thread(target=watcher, daemon=True)
         t.start()
+        return t
+
+    sender_task = asyncio.create_task(sender_loop())
 
     try:
         while True:
@@ -166,8 +181,8 @@ async def terminal_websocket(websocket: WebSocket):
 
                     cmd, err_msg = build_run_command(tmpdir, active_file, code)
                     if err_msg:
-                        await websocket.send_json({"type": "error", "data": err_msg + "\n"})
-                        await websocket.send_json({"type": "exit", "data": "[Process exited with code 1]\n"})
+                        await send_queue.put({"type": "error", "data": err_msg + "\n"})
+                        await send_queue.put({"type": "exit", "data": "[Process exited with code 1]\n"})
                         continue
 
                     env = os.environ.copy()
@@ -196,22 +211,40 @@ async def terminal_websocket(websocket: WebSocket):
                             process.stdin.write((user_input + "\n").encode("utf-8"))
                             process.stdin.flush()
                         except Exception as e:
-                            await websocket.send_json({"type": "error", "data": f"\n[Stdin Error: {e}]\n"})
+                            await send_queue.put({"type": "error", "data": f"\n[Stdin Error: {e}]\n"})
 
             elif msg_type == "kill":
                 with proc_lock:
                     if process and process.poll() is None:
                         process.kill()
-                        await websocket.send_json({
+                        await send_queue.put({
                             "type": "exit",
                             "data": "\n[Process stopped by user]\n",
                         })
 
-    except WebSocketDisconnect:
-        pass
+    except WebSocketDisconnect as e:
+        print(f"[ws] client disconnected code={getattr(e, 'code', None)}")
+    except Exception as e:
+        print(f"[ws] handler error: {type(e).__name__}: {e}")
     finally:
+        closed = True
+        try:
+            send_queue.put_nowait(None)
+        except Exception:
+            pass
+        sender_task.cancel()
         if process and process.poll() is None:
             process.kill()
+        for pipe in (
+            getattr(process, "stdin", None),
+            getattr(process, "stdout", None),
+            getattr(process, "stderr", None),
+        ):
+            if pipe:
+                try:
+                    pipe.close()
+                except Exception:
+                    pass
         if tmpdir_obj:
             try:
                 tmpdir_obj.cleanup()
@@ -219,7 +252,6 @@ async def terminal_websocket(websocket: WebSocket):
                 pass
 
 
-# --- 2. HTTP Multi-Language Code Execution Endpoint (Fallback) ---
 class CodeExecuteRequest(BaseModel):
     code: str
     language: str = "python"
@@ -279,7 +311,6 @@ async def execute_code(req: CodeExecuteRequest):
             return CodeExecuteResponse(output="", error=str(e))
 
 
-# --- 3. Multi-Turn AI Workspace Generator Endpoint (React.js + 5 Backend Languages) ---
 class ChatMessage(BaseModel):
     role: str
     content: str
