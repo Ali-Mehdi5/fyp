@@ -13,7 +13,6 @@ from pydantic import BaseModel
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
 from app.db.session import get_db
 from app.models.auth import EmailOtp, SavedProject, UserSession
 from app.models.user import User
@@ -35,17 +34,40 @@ def to_text(value: datetime) -> str:
     return value.isoformat()
 
 
-def send_otp_email(recipient_email: str, full_name: str, otp_code: str):
-    api_key = (getattr(settings, "RESEND_API_KEY", "") or os.getenv("RESEND_API_KEY", "")).strip()
-    email_from = (getattr(settings, "EMAIL_FROM", "") or os.getenv("EMAIL_FROM", "")).strip()
-
-    if not api_key or not email_from:
-        print(f"\n[DEV FALLBACK] OTP for {recipient_email}: {otp_code}\n")
+def send_email(to_email: str, subject: str, html: str):
+    """Send one email through the Brevo API (works on Render, no SMTP port needed)."""
+    api_key = os.getenv("BREVO_API_KEY", "").strip()
+    sender = os.getenv("BREVO_SENDER_EMAIL", "").strip()
+    if not api_key or not sender:
         raise HTTPException(
             status_code=500,
-            detail="Email API not configured. Please set RESEND_API_KEY and EMAIL_FROM in Render environment.",
+            detail="Email API not configured. Please set BREVO_API_KEY and BREVO_SENDER_EMAIL in the environment.",
         )
+    try:
+        with httpx.Client(timeout=15.0) as client:
+            response = client.post(
+                "https://api.brevo.com/v3/smtp/email",
+                headers={
+                    "api-key": api_key,
+                    "accept": "application/json",
+                    "content-type": "application/json",
+                },
+                json={
+                    "sender": {"name": "DevPilot AI", "email": sender},
+                    "to": [{"email": to_email}],
+                    "subject": subject,
+                    "htmlContent": html,
+                },
+            )
+        if response.status_code >= 400:
+            raise RuntimeError(f"Brevo error ({response.status_code}): {response.text}")
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to send verification email: {e}")
 
+
+def send_otp_email(recipient_email: str, full_name: str, otp_code: str):
     html_body = f"""
     <div style="font-family: Arial, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px;">
       <h2>DevPilot AI Verification</h2>
@@ -55,28 +77,7 @@ def send_otp_email(recipient_email: str, full_name: str, otp_code: str):
       <p>This code expires in 10 minutes.</p>
     </div>
     """
-
-    try:
-        with httpx.Client(timeout=15.0) as client:
-            response = client.post(
-                "https://api.resend.com/emails",
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "from": email_from,
-                    "to": [recipient_email],
-                    "subject": f"{otp_code} is your DevPilot AI verification code",
-                    "html": html_body,
-                },
-            )
-        if response.status_code >= 400:
-            raise RuntimeError(f"Resend error ({response.status_code}): {response.text}")
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to send verification email: {e}")
+    send_email(recipient_email, f"{otp_code} is your DevPilot AI verification code", html_body)
 
 
 def hash_password(password: str, salt: Optional[str] = None) -> str:

@@ -7,7 +7,6 @@ from datetime import timedelta, timezone
 from typing import Dict, Optional
 from urllib.parse import urlencode
 
-import httpx
 import requests
 from dotenv import load_dotenv
 from fastapi import APIRouter, Depends, Header, HTTPException
@@ -15,8 +14,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.api.routes.auth_projects import get_current_user, now_utc, to_text
-from app.core.config import settings
+from app.api.routes.auth_projects import get_current_user, now_utc, send_email, to_text
 from app.db.session import get_db
 from app.models.auth import GithubLink, GithubOtp
 
@@ -36,39 +34,15 @@ def sign_state(value: str) -> str:
 
 
 def send_github_verify_email(recipient_email: str, gh_username: str, otp_code: str):
-    api_key = (getattr(settings, "RESEND_API_KEY", "") or os.getenv("RESEND_API_KEY", "")).strip()
-    email_from = (getattr(settings, "EMAIL_FROM", "") or os.getenv("EMAIL_FROM", "")).strip()
-    if not api_key or not email_from:
-        raise HTTPException(
-            status_code=500,
-            detail="RESEND_API_KEY / EMAIL_FROM not configured in Render environment",
-        )
-
     html_body = (
         f"<p>Enter this code in DevPilot AI to link GitHub account <b>@{gh_username}</b>:</p>"
         f"<h1 style='letter-spacing:8px'>{otp_code}</h1><p>Expires in 10 minutes.</p>"
     )
-    try:
-        with httpx.Client(timeout=15.0) as client:
-            resp = client.post(
-                "https://api.resend.com/emails",
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "from": email_from,
-                    "to": [recipient_email],
-                    "subject": f"{otp_code} - Verify GitHub Account (@{gh_username}) for DevPilot AI",
-                    "html": html_body,
-                },
-            )
-        if resp.status_code >= 400:
-            raise RuntimeError(f"Resend error ({resp.status_code}): {resp.text}")
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to send verification email: {e}")
+    send_email(
+        recipient_email,
+        f"{otp_code} - Verify GitHub Account (@{gh_username}) for DevPilot AI",
+        html_body,
+    )
 
 
 def resolve_github_profile(account_input: str) -> dict:
