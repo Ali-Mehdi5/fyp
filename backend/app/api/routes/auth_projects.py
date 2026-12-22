@@ -3,18 +3,17 @@ import hmac
 import os
 import re
 import secrets
-import smtplib
 from datetime import datetime, timedelta, timezone
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
 from typing import Any, Dict, List, Optional
 
+import httpx
 from dotenv import load_dotenv
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.db.session import get_db
 from app.models.auth import EmailOtp, SavedProject, UserSession
 from app.models.user import User
@@ -37,20 +36,16 @@ def to_text(value: datetime) -> str:
 
 
 def send_otp_email(recipient_email: str, full_name: str, otp_code: str):
-    smtp_email = os.getenv("SMTP_EMAIL", "").strip()
-    smtp_password = os.getenv("SMTP_APP_PASSWORD", "").replace(" ", "").strip()
+    api_key = (getattr(settings, "RESEND_API_KEY", "") or os.getenv("RESEND_API_KEY", "")).strip()
+    email_from = (getattr(settings, "EMAIL_FROM", "") or os.getenv("EMAIL_FROM", "")).strip()
 
-    if not smtp_email or not smtp_password:
+    if not api_key or not email_from:
         print(f"\n[DEV FALLBACK] OTP for {recipient_email}: {otp_code}\n")
         raise HTTPException(
             status_code=500,
-            detail="Email server not configured. Please add SMTP_EMAIL and SMTP_APP_PASSWORD in backend/.env",
+            detail="Email API not configured. Please set RESEND_API_KEY and EMAIL_FROM in Render environment.",
         )
 
-    msg = MIMEMultipart("alternative")
-    msg["Subject"] = f"{otp_code} is your DevPilot AI verification code"
-    msg["From"] = f"DevPilot AI <{smtp_email}>"
-    msg["To"] = recipient_email
     html_body = f"""
     <div style="font-family: Arial, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px;">
       <h2>DevPilot AI Verification</h2>
@@ -60,12 +55,26 @@ def send_otp_email(recipient_email: str, full_name: str, otp_code: str):
       <p>This code expires in 10 minutes.</p>
     </div>
     """
-    msg.attach(MIMEText(html_body, "html"))
 
     try:
-        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=15) as server:
-            server.login(smtp_email, smtp_password)
-            server.sendmail(smtp_email, recipient_email, msg.as_string())
+        with httpx.Client(timeout=15.0) as client:
+            response = client.post(
+                "https://api.resend.com/emails",
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "from": email_from,
+                    "to": [recipient_email],
+                    "subject": f"{otp_code} is your DevPilot AI verification code",
+                    "html": html_body,
+                },
+            )
+        if response.status_code >= 400:
+            raise RuntimeError(f"Resend error ({response.status_code}): {response.text}")
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to send verification email: {e}")
 

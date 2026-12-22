@@ -3,13 +3,11 @@ import hashlib
 import hmac
 import os
 import secrets
-import smtplib
 from datetime import timedelta, timezone
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
 from typing import Dict, Optional
 from urllib.parse import urlencode
 
+import httpx
 import requests
 from dotenv import load_dotenv
 from fastapi import APIRouter, Depends, Header, HTTPException
@@ -18,6 +16,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.routes.auth_projects import get_current_user, now_utc, to_text
+from app.core.config import settings
 from app.db.session import get_db
 from app.models.auth import GithubLink, GithubOtp
 
@@ -37,22 +36,37 @@ def sign_state(value: str) -> str:
 
 
 def send_github_verify_email(recipient_email: str, gh_username: str, otp_code: str):
-    smtp_email = os.getenv("SMTP_EMAIL", "").strip()
-    smtp_password = os.getenv("SMTP_APP_PASSWORD", "").replace(" ", "").strip()
-    if not smtp_email or not smtp_password:
-        raise HTTPException(status_code=500, detail="SMTP_EMAIL / SMTP_APP_PASSWORD not configured in backend/.env")
+    api_key = (getattr(settings, "RESEND_API_KEY", "") or os.getenv("RESEND_API_KEY", "")).strip()
+    email_from = (getattr(settings, "EMAIL_FROM", "") or os.getenv("EMAIL_FROM", "")).strip()
+    if not api_key or not email_from:
+        raise HTTPException(
+            status_code=500,
+            detail="RESEND_API_KEY / EMAIL_FROM not configured in Render environment",
+        )
 
-    msg = MIMEMultipart("alternative")
-    msg["Subject"] = f"{otp_code} - Verify GitHub Account (@{gh_username}) for DevPilot AI"
-    msg["From"] = f"DevPilot AI <{smtp_email}>"
-    msg["To"] = recipient_email
-    msg.attach(MIMEText(
+    html_body = (
         f"<p>Enter this code in DevPilot AI to link GitHub account <b>@{gh_username}</b>:</p>"
-        f"<h1 style='letter-spacing:8px'>{otp_code}</h1><p>Expires in 10 minutes.</p>", "html"))
+        f"<h1 style='letter-spacing:8px'>{otp_code}</h1><p>Expires in 10 minutes.</p>"
+    )
     try:
-        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=15) as server:
-            server.login(smtp_email, smtp_password)
-            server.sendmail(smtp_email, recipient_email, msg.as_string())
+        with httpx.Client(timeout=15.0) as client:
+            resp = client.post(
+                "https://api.resend.com/emails",
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "from": email_from,
+                    "to": [recipient_email],
+                    "subject": f"{otp_code} - Verify GitHub Account (@{gh_username}) for DevPilot AI",
+                    "html": html_body,
+                },
+            )
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Resend error ({resp.status_code}): {resp.text}")
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to send verification email: {e}")
 
@@ -62,8 +76,12 @@ def resolve_github_profile(account_input: str) -> dict:
     if "@" in raw:
         email = raw.lower()
         username = email.split("@")[0].replace(".", "-").replace("+", "-")
-        return {"login": username, "name": username, "email": email,
-                "avatar_url": f"https://github.com/identicons/{username}.png"}
+        return {
+            "login": username,
+            "name": username,
+            "email": email,
+            "avatar_url": f"https://github.com/identicons/{username}.png",
+        }
 
     resp = requests.get(f"{API}/users/{raw}", timeout=12)
     if resp.status_code == 404:
@@ -71,8 +89,12 @@ def resolve_github_profile(account_input: str) -> dict:
     if resp.status_code != 200:
         raise HTTPException(status_code=400, detail="Could not fetch GitHub profile right now.")
     data = resp.json()
-    return {"login": data.get("login", raw), "name": data.get("name") or data.get("login", raw),
-            "email": data.get("email"), "avatar_url": data.get("avatar_url") or ""}
+    return {
+        "login": data.get("login", raw),
+        "name": data.get("name") or data.get("login", raw),
+        "email": data.get("email"),
+        "avatar_url": data.get("avatar_url") or "",
+    }
 
 
 def save_link(db: Session, user_id: int, username: str, name, email, avatar, token):
@@ -133,13 +155,24 @@ def start_github_login(payload: GitHubStartLoginRequest, user=Depends(current_us
 
     otp_code = f"{secrets.randbelow(900000) + 100000}"
     send_github_verify_email(target, profile["login"], otp_code)
-    db.merge(GithubOtp(user_id=user.id, gh_username=profile["login"], gh_name=profile["name"],
-                       gh_email=target, gh_avatar=profile["avatar_url"], otp_code=otp_code,
-                       expires_at=now_utc() + timedelta(minutes=10)))
+    db.merge(GithubOtp(
+        user_id=user.id,
+        gh_username=profile["login"],
+        gh_name=profile["name"],
+        gh_email=target,
+        gh_avatar=profile["avatar_url"],
+        otp_code=otp_code,
+        expires_at=now_utc() + timedelta(minutes=10),
+    ))
     db.commit()
-    return {"requires_otp": True, "gh_username": profile["login"], "gh_name": profile["name"],
-            "gh_avatar": profile["avatar_url"], "email": target,
-            "message": f"6-digit verification code sent to {target}."}
+    return {
+        "requires_otp": True,
+        "gh_username": profile["login"],
+        "gh_name": profile["name"],
+        "gh_avatar": profile["avatar_url"],
+        "email": target,
+        "message": f"6-digit verification code sent to {target}.",
+    }
 
 
 @router.post("/github/verify-login")
@@ -158,9 +191,14 @@ def verify_github_login(payload: GitHubVerifyLoginRequest, user=Depends(current_
     link = save_link(db, user.id, pending.gh_username, pending.gh_name, pending.gh_email, pending.gh_avatar, None)
     db.delete(pending)
     db.commit()
-    return {"connected": True, "gh_username": link.gh_username, "gh_name": link.gh_name,
-            "gh_email": link.gh_email, "gh_avatar": link.gh_avatar,
-            "has_write_access": bool(link.gh_access_token)}
+    return {
+        "connected": True,
+        "gh_username": link.gh_username,
+        "gh_name": link.gh_name,
+        "gh_email": link.gh_email,
+        "gh_avatar": link.gh_avatar,
+        "has_write_access": bool(link.gh_access_token),
+    }
 
 
 @router.get("/github/oauth/url")
@@ -171,10 +209,10 @@ def get_github_oauth_url(user=Depends(current_user), db: Session = Depends(get_d
     value = f"{user.id}:{secrets.token_urlsafe(12)}"
     query = {
         "client_id": client_id,
-       "redirect_uri": os.getenv(
-      "GITHUB_REDIRECT_URI",
-    "https://devpilot-backend-fdzb.onrender.com/api/v1/github/oauth/callback"
-),
+        "redirect_uri": os.getenv(
+            "GITHUB_REDIRECT_URI",
+            "https://devpilot-backend-fdzb.onrender.com/api/v1/github/oauth/callback",
+        ),
         "scope": "repo user:email",
         "state": f"{value}:{sign_state(value)}",
     }
@@ -243,7 +281,10 @@ def push_project_to_github(payload: GitHubPushRequest, user=Depends(current_user
     if not link:
         raise HTTPException(status_code=400, detail="Please log in to your GitHub account first.")
     if not link.gh_access_token:
-        raise HTTPException(status_code=400, detail="Please click 'Authorize GitHub Write Access' (OAuth) once so DevPilot AI can create repos and push code on your behalf.")
+        raise HTTPException(
+            status_code=400,
+            detail="Please click 'Authorize GitHub Write Access' (OAuth) once so DevPilot AI can create repos and push code on your behalf.",
+        )
 
     owner = link.gh_username
     repo_name = payload.repo_name.strip().replace(" ", "-")
@@ -253,18 +294,32 @@ def push_project_to_github(payload: GitHubPushRequest, user=Depends(current_user
     if not payload.files:
         raise HTTPException(status_code=400, detail="Workspace has no files to push.")
 
-    headers = {"Authorization": f"Bearer {link.gh_access_token}",
-               "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+    headers = {
+        "Authorization": f"Bearer {link.gh_access_token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
     repo_api = f"{API}/repos/{owner}/{repo_name}"
 
     repo_is_new = False
     check = requests.get(repo_api, headers=headers, timeout=15)
     if check.status_code == 404:
-        created = requests.post(f"{API}/user/repos", headers=headers, timeout=15, json={
-            "name": repo_name, "description": payload.description,
-            "private": payload.private, "auto_init": False})
+        created = requests.post(
+            f"{API}/user/repos",
+            headers=headers,
+            timeout=15,
+            json={
+                "name": repo_name,
+                "description": payload.description,
+                "private": payload.private,
+                "auto_init": False,
+            },
+        )
         if created.status_code not in (200, 201):
-            raise HTTPException(status_code=400, detail=f"GitHub Repo Error: {created.json().get('message', 'Failed to create repository.')}")
+            raise HTTPException(
+                status_code=400,
+                detail=f"GitHub Repo Error: {created.json().get('message', 'Failed to create repository.')}",
+            )
         repo_url = created.json()["html_url"]
         repo_is_new = True
     elif check.status_code == 200:
@@ -273,19 +328,29 @@ def push_project_to_github(payload: GitHubPushRequest, user=Depends(current_user
         if requests.get(f"{repo_api}/git/ref/heads/{branch}", headers=headers, timeout=15).status_code == 404:
             base = requests.get(f"{repo_api}/git/ref/heads/{default_branch}", headers=headers, timeout=15)
             if base.status_code == 200:
-                requests.post(f"{repo_api}/git/refs", headers=headers, timeout=15,
-                              json={"ref": f"refs/heads/{branch}", "sha": base.json()["object"]["sha"]})
+                requests.post(
+                    f"{repo_api}/git/refs",
+                    headers=headers,
+                    timeout=15,
+                    json={"ref": f"refs/heads/{branch}", "sha": base.json()["object"]["sha"]},
+                )
     else:
         raise HTTPException(status_code=400, detail="Unable to access GitHub repositories.")
 
     files = dict(payload.files)
-    files.setdefault("README.md", f"# {repo_name}\n\n{payload.description}\n\nPushed to `{branch}` branch via **DevPilot AI Workspace**.\n")
+    files.setdefault(
+        "README.md",
+        f"# {repo_name}\n\n{payload.description}\n\nPushed to `{branch}` branch via **DevPilot AI Workspace**.\n",
+    )
 
     for path, content in files.items():
         path = path.lstrip("/")
         url = f"{repo_api}/contents/{path}"
-        body = {"message": payload.commit_message, "branch": branch,
-                "content": base64.b64encode((content or "").encode()).decode()}
+        body = {
+            "message": payload.commit_message,
+            "branch": branch,
+            "content": base64.b64encode((content or "").encode()).decode(),
+        }
         if not repo_is_new:
             old = requests.get(url, headers=headers, params={"ref": branch}, timeout=15)
             if old.status_code == 200:
@@ -294,6 +359,12 @@ def push_project_to_github(payload: GitHubPushRequest, user=Depends(current_user
         if put.status_code not in (200, 201):
             raise HTTPException(status_code=400, detail=f"Error pushing '{path}': {put.json().get('message', 'Push failed')}")
 
-    return {"success": True, "repo_url": f"{repo_url}/tree/{branch}", "owner": owner,
-            "repo_name": repo_name, "branch": branch,
-            "visibility": "Private" if payload.private else "Public", "files_pushed": len(files)}
+    return {
+        "success": True,
+        "repo_url": f"{repo_url}/tree/{branch}",
+        "owner": owner,
+        "repo_name": repo_name,
+        "branch": branch,
+        "visibility": "Private" if payload.private else "Public",
+        "files_pushed": len(files),
+    }
