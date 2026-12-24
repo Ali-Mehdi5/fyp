@@ -42,6 +42,10 @@ def root():
         "health_check": f"{settings.API_V1_STR}/health"
     }
 
+@app.api_route("/ping", methods=["GET", "HEAD"])
+def ping():
+    return {"status": "ok"}
+
 
 if __name__ == "__main__":
     import uvicorn
